@@ -24,6 +24,13 @@ public static class SelfTest
         Check(res.SequenceEqual(["4K", "4K", "1080p", "1080p", "1080p", "720p", "SD"]), "çözünürlük rozetleri: " + string.Join(", ", res));
         Check(Organizer.TmdbIdFrom("TMDb        : https://www.themoviedb.org/tv/1396\n") == (MediaKind.Series, 1396)   // Bilgi.txt of older versions
               && Organizer.TmdbIdFrom("IMDb        : https://www.imdb.com/title/tt0110912/") is null, "Bilgi.txt'den TMDb kimliği okunamadı");
+        // API keys: encrypted for this user, plain text from older versions still read, foreign blobs come back empty
+        Check(Settings.Unprotect(Settings.Protect("abc123")) == "abc123" && Settings.Protect("abc123").StartsWith("dpapi:")
+              && Settings.Unprotect("abc123") == "abc123" && Settings.Unprotect("dpapi:AAAA") == "" && Settings.Protect("") == "", "DPAPI anahtar saklama");
+        Check(Library.Score(["IMDb 8.6/10", "TMDb 8.5/10"]) == 8.6 && Library.Score(["Rotten Tomatoes 79%"]) == 7.9 && Library.Score([]) is null, "kütüphane puanı");
+        Check(SubtitleService.ImdbNumber("tt0110912") == "110912" && string.Join(",", SubtitleService.ParseLanguages("tr, EN ,tr")) == "tr,en", "altyazı parametreleri");
+        await MoverTest();
+        UiSmokeTest();
         if (sampleVideo is null) return;
 
         var root = Path.Combine(Path.GetTempPath(), "arsivci-test-" + Guid.NewGuid().ToString("N")[..6]);
@@ -76,6 +83,18 @@ public static class SelfTest
                       $"{file} {w}x{h} / 300 dpi değil: {cover.PixelWidth}x{cover.PixelHeight} {cover.DpiX} dpi");
             }
             await Organizer.Decorate(dir, meta, null);   // second run must overwrite its own hidden files fine
+            Check(Sidecar.Read(dir) is { TmdbId: 293660, Kind: "movie" } sc && sc.Badges.Count > 0
+                  && File.GetAttributes(Path.Combine(dir, Sidecar.FileName)).HasFlag(FileAttributes.Hidden), "gizli .arsivci.json yazılmadı");
+            Check(Sidecar.TmdbIdOf(dir) == (MediaKind.Movie, 293660), "İkonları yenile kimliği .arsivci.json'dan okuyamıyor");
+            var page = File.ReadAllText(Library.WritePage(lib)!);
+            Check(page.Contains("Deadpool") && page.Contains("ğüşiöç") && !page.Contains("<x>") && page.Contains("Deadpool%20%282016%29/folder.jpg"), "Kütüphane.html:\n" + page[..Math.Min(page.Length, 400)]);
+            Check(Library.Existing(Path.Combine(dir, "Deadpool.2016.2160p.mkv"), null, null).Count == 1, "kütüphanedeki kopya bulunamadı");
+
+            // collections: a film of a TMDb collection goes one folder deeper, only when asked
+            var lotr = new MediaItem { SourcePath = @"C:\x\LOTR.2001.mkv", Parsed = NameParser.ParseName("LOTR.2001"),
+                                       Meta = new Meta { Title = "Yüzük Kardeşliği", OriginalTitle = "The Lord of the Rings: The Fellowship of the Ring", Year = 2001, CollectionName = "Yüzüklerin Efendisi Serisi" } };
+            Check(Organizer.Target(lotr, @"D:\Arşiv", collections: true) == @"D:\Arşiv\Yüzüklerin Efendisi Serisi\The Lord of the Rings - The Fellowship of the Ring (2001)\LOTR.2001.mkv"
+                  && Organizer.Target(lotr, @"D:\Arşiv") == @"D:\Arşiv\The Lord of the Rings - The Fellowship of the Ring (2001)\LOTR.2001.mkv", "koleksiyon klasörü: " + Organizer.Target(lotr, @"D:\Arşiv", true));
 
             // disc with one movie: play it directly
             Organizer.PrepareDisc(lib);
@@ -101,11 +120,15 @@ public static class SelfTest
             Organizer.StartRun(ulog);
             await Organizer.Move(ui, ulog);
             var udir = Path.GetDirectoryName(ui.TargetPath)!;
+            var downloaded = Path.Combine(udir, "Deadpool.2016.tr.srt");   // as if OpenSubtitles had delivered it
+            File.WriteAllText(downloaded, "1\n00:00:01,000 --> 00:00:02,000\nMerhaba\n");
+            Organizer.LogMade(ulog, downloaded);
+            Check(Organizer.SubtitleLanguages(ui.TargetPath, ["tr", "en"]).SetEquals(["tr"]), "Türkçe altyazı dosyası tanınmadı");
             FakePoster(Path.Combine(udir, "folder.jpg"));
             await Organizer.Decorate(udir, meta, null);
             var run = Organizer.LastRun(ulog);
-            Check(run is { Moves.Count: 1 }, "son çalıştırma kayıttan okunamadı");
-            var skipped = await Organizer.Undo(ulog, lib2, run!.Value.Id, run.Value.Moves);
+            Check(run is { Moves.Count: 1, Created.Count: 1 }, "son çalıştırma kayıttan okunamadı");
+            var skipped = await Organizer.Undo(ulog, lib2, run!.Value.Id, run.Value.Moves, run.Value.Created);
             Check(skipped.Count == 0 && File.Exists(back) && !Directory.Exists(udir), "geri alma dosyayı döndürmedi ya da klasörü silmedi");
             Check(Organizer.LastRun(ulog) is null, "aynı çalıştırma iki kez geri alınabiliyor");
         }
@@ -184,6 +207,219 @@ public static class SelfTest
         Check(Sure("Amelie 2001", C("Amelie", "Le Fabuleux Destin d'Amélie Poulain", 2001, 20)), "aynı yıl güvenilir olmalı");
         Check(!Sure("Dune 1984", C("Dune: Çöl Gezegeni", "Dune", 2021, 90)), "yeniden çevrim (yıl tutmuyor) işaretlenmeli");
         Check(!Sure("Avatar", C("Avatar: Suyun Yolu", "Avatar: The Way of Water", 2022, 300)), "yılsız devam filmi işaretlenmeli");
+    }
+
+    /// Cross-drive moves without a second drive: force the copy path, then check bytes, progress, cancel and no-overwrite.
+    private static async Task MoverTest()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-tasi-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        FileMover.AlwaysCopy = true;
+        try
+        {
+            var data = new byte[40 << 20];
+            new Random(1).NextBytes(data);
+            var src = Path.Combine(root, "a.mkv");
+            File.WriteAllBytes(src, data);
+            var dst = Path.Combine(root, "hedef", "a.mkv");
+            Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+            var reports = new List<long>();
+            await FileMover.Move(src, dst, verifyHash: true, progress: new Sync(reports.Add));
+            Check(!File.Exists(src) && File.ReadAllBytes(dst).AsSpan().SequenceEqual(data) && !File.Exists(dst + FileMover.PartSuffix), "kopyalayarak taşıma bozuk");
+            Check(reports.Count >= 2 && reports[^1] == data.Length, "taşıma ilerlemesi bildirilmedi");
+
+            File.WriteAllBytes(src, [1, 2, 3]);
+            var threw = false;
+            try { await FileMover.Move(src, dst); } catch (IOException) { threw = true; }
+            Check(threw && File.Exists(src) && new FileInfo(dst).Length == data.Length, "kopyalarken üzerine yazdı");
+
+            var big = Path.Combine(root, "b.mkv");
+            File.WriteAllBytes(big, new byte[96 << 20]);
+            var cts = new CancellationTokenSource();
+            var cancelled = false;
+            try { await FileMover.Move(big, Path.Combine(root, "hedef", "b.mkv"), progress: new Sync(b => { if (b < 96 << 20) cts.Cancel(); }), ct: cts.Token); }
+            catch (OperationCanceledException) { cancelled = true; }
+            Check(cancelled && File.Exists(big) && !File.Exists(Path.Combine(root, "hedef", "b.mkv")) && !File.Exists(Path.Combine(root, "hedef", "b.mkv" + FileMover.PartSuffix)),
+                  "durdurunca kaynak kalmalı, yarım kopya silinmeli");
+
+            var zeros = Path.Combine(root, "z.mkv");
+            File.WriteAllBytes(zeros, new byte[131072]);
+            Check(SubtitleService.MovieHash(zeros) == "0000000000020000", "OpenSubtitles özeti: " + SubtitleService.MovieHash(zeros));
+        }
+        finally
+        {
+            FileMover.AlwaysCopy = false;
+            Wipe(root);
+        }
+    }
+
+    private sealed class Sync(Action<long> report) : IProgress<long>
+    {
+        public void Report(long value) => report(value);
+    }
+
+    /// Builds the main window from its XAML: a missing resource or a bad symbol name fails here, not at a user's.
+    private static void UiSmokeTest()
+    {
+        var old = Settings.FilePath;
+        Settings.FilePath = Path.Combine(Path.GetTempPath(), "arsivci-ui-" + Guid.NewGuid().ToString("N")[..6] + ".json");
+        try
+        {
+            var w = new MainWindow();
+            w.LoadSample(SampleItems(Path.GetTempPath(), withArt: false), "deneme");
+            w.ShowSettingsForTest();
+            w.TmdbBox.Password = "anahtar";
+            Check(w.TmdbBox.Password == "anahtar", "Ayarlar'daki şifre kutusu değeri tutmuyor");
+            w.Close();
+        }
+        finally
+        {
+            File.Delete(Settings.FilePath);
+            Settings.FilePath = old;
+        }
+    }
+
+    /// ArchiveArchiver.exe --screenshot <folder>: the window in a few states as PNGs, with made-up posters and no network.
+    /// CI uploads them, so a change to the XAML can be looked at without a Windows machine.
+    public static async Task Screenshots(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var art = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-shot")).FullName;
+        Settings.FilePath = Path.Combine(art, "settings.json");
+        new Settings { TmdbKey = "x", SourcePath = @"E:\İndirilenler", LibraryPath = @"E:\Arşiv", DownloadSubtitles = true, OpenSubtitlesKey = "x", SubtitleLanguages = "tr, en" }.Save();
+
+        var w = new MainWindow { Width = 1360, Height = 860, Left = -30000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
+        try { w.Show(); } catch (Exception e) { Console.WriteLine("Show: " + e.Message); }
+        await Settle();
+        Snap(w, Path.Combine(folder, "1-bos.png"));
+
+        w.LoadSample(SampleItems(art, withArt: true), "Eşleştirme bitti, henüz hiçbir dosya taşınmadı. 1 dosyayı kontrol et (sarı). 3 dosyanın kopyası var. Hazır olunca Uygula.");
+        await Settle();
+        Snap(w, Path.Combine(folder, "2-izgara.png"));
+        w.SelectForTest(3);
+        await Settle();
+        Snap(w, Path.Combine(folder, "3-secili.png"));
+        w.ListViewForTest();
+        await Settle();
+        Snap(w, Path.Combine(folder, "4-liste.png"));
+        w.ShowSettingsForTest();
+        await Settle();
+        Snap(w, Path.Combine(folder, "5-ayarlar.png"));
+        w.Width = 900;
+        w.HideSettingsForTest();
+        await Settle();
+        Snap(w, Path.Combine(folder, "6-dar.png"));
+        w.Close();
+        Wipe(art);
+    }
+
+    private static async Task Settle()
+    {
+        for (var i = 0; i < 5; i++) await Application.Current.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
+    private static void Snap(Window w, string path)
+    {
+        var root = (FrameworkElement)w.Content;
+        int width = (int)w.Width, height = (int)w.Height;
+        root.Measure(new Size(width, height));
+        root.Arrange(new Rect(0, 0, width, height));
+        root.UpdateLayout();
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(Application.Current.TryFindResource("ApplicationBackgroundBrush") as Brush ?? Brushes.Black, null, new Rect(0, 0, width, height));
+            dc.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, width, height));
+        }
+        var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(dv);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(rtb));
+        using var fs = File.Create(path);
+        enc.Save(fs);
+        Console.WriteLine(path);
+    }
+
+    /// The states worth seeing: matched, unsure, not found, a copy, moved, an error, unticked.
+    private static List<MediaItem> SampleItems(string art, bool withArt)
+    {
+        (string File, string Title, string Orig, int Year, string Status, bool Include)[] rows =
+        [
+            ("Inception.2010.1080p.BluRay.x264.mkv", "Başlangıç", "Inception", 2010, "Eşleşti", true),
+            ("Breaking.Bad.S01E01.720p.mkv", "Breaking Bad", "Breaking Bad", 2008, "Eşleşti", true),
+            ("Breaking.Bad.S01E02.720p.mkv", "Breaking Bad", "Breaking Bad", 2008, "Eşleşti", false),
+            ("Dune 1984.mp4", "Dune: Çöl Gezegeni", "Dune", 2021, "Kontrol et", true),
+            ("Yeşil.Yol.1999.mkv", "Yeşil Yol", "The Green Mile", 1999, "Taşındı", true),
+            ("Avatar.2009.2160p.HDR.mkv", "Avatar", "Avatar", 2009, "Eşleşti", true),
+            ("Avatar.2009.720p.mkv", "Avatar", "Avatar", 2009, "Eşleşti", true),
+            ("12.Monkeys.1995.DVDRip.avi", "12 Maymun", "Twelve Monkeys", 1995, "Taşınıyor… %42", true),
+            ("Kurtlar Vadisi Irak 2006.avi", "Kurtlar Vadisi: Irak", "Kurtlar Vadisi: Irak", 2006, "Hata: Hedefte aynı isimde dosya var", true),
+            ("Asdfghjkl Qwerty 2031.mp4", "", "", 0, "Bulunamadı", true),
+        ];
+        var list = new List<MediaItem>();
+        var hue = 0.0;
+        foreach (var r in rows)
+        {
+            var parsed = NameParser.ParseName(Path.GetFileNameWithoutExtension(r.File));
+            var it = new MediaItem { SourcePath = Path.Combine(@"E:\İndirilenler", r.File), Parsed = parsed, Size = (long)(1.2e9 + r.File.Length * 3.1e8) };
+            if (r.Title.Length > 0)
+            {
+                var poster = Path.Combine(art, Organizer.Safe(r.File) + ".jpg");
+                var m = new Meta { Kind = it.Kind, Title = r.Title, OriginalTitle = r.Orig, Year = r.Year, Genres = ["Bilim Kurgu", "Macera"], Runtime = 148,
+                                   Ratings = ["IMDb 8.8/10", "Rotten Tomatoes 87%", "TMDb 8.4/10"], TmdbId = 27205,
+                                   Overview = "Rüyaların içine girip fikir çalan usta bir hırsıza, bu kez bir fikri yerleştirme görevi verilir. Başarırsa geçmişi silinecektir." };
+                if (withArt)
+                {
+                    var bmp = FakeArt(r.Title, r.Year, hue += 0.13);
+                    using (var fs = File.Create(poster))
+                    {
+                        var enc = new JpegBitmapEncoder();
+                        enc.Frames.Add(BitmapFrame.Create(bmp));
+                        enc.Save(fs);
+                    }
+                    m.Posters.Add(poster);
+                    it.FolderIcon = Organizer.SampleIcon(bmp, Organizer.FolderTitle(m), it.Kind == MediaKind.Series ? parsed.Season : null);
+                }
+                it.Meta = m;
+                it.TargetPath = Organizer.Target(it, @"E:\Arşiv");
+            }
+            it.Status = r.Status;
+            it.Include = r.Include;
+            list.Add(it);
+        }
+        list[0].LibraryCopy = "Kütüphanede zaten var: Inception.2010.720p.mkv (720p · Stereo · 1,40 GB)";   // Avatar's two copies are found by LoadSample
+        return list;
+    }
+
+    /// A made-up poster: a gradient, a few rings and the title, so screenshots show artwork without the network.
+    private static BitmapSource FakeArt(string title, int year, double hue)
+    {
+        static Color Hsv(double h, double s, double v)
+        {
+            h = (h % 1 + 1) % 1 * 6;
+            var i = (int)h; var f = h - i;
+            double p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
+            var (r, g, b) = i switch { 0 => (v, t, p), 1 => (q, v, p), 2 => (p, v, t), 3 => (p, q, v), 4 => (t, p, v), _ => (v, p, q) };
+            return Color.FromRgb((byte)(r * 255), (byte)(g * 255), (byte)(b * 255));
+        }
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(new LinearGradientBrush(Hsv(hue, .55, .6), Hsv(hue + .12, .7, .12), 90), null, new Rect(0, 0, 400, 600));
+            var rnd = new Random((int)(hue * 1000));
+            for (var i = 0; i < 6; i++)
+                dc.DrawEllipse(null, new Pen(new SolidColorBrush(Hsv(hue, .35, .9)) { Opacity = .6 }, 3),
+                    new Point(rnd.Next(0, 400), rnd.Next(0, 400)), rnd.Next(40, 160), rnd.Next(40, 160));
+            var ft = new FormattedText(title, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), 38, Brushes.White, 1.0)
+            { MaxTextWidth = 344 };
+            dc.DrawText(ft, new Point(28, 520 - ft.Height));
+            dc.DrawText(new FormattedText(year.ToString(), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                new Typeface("Segoe UI"), 24, new SolidColorBrush(Color.FromRgb(0xF2, 0xC1, 0x6E)), 1.0), new Point(28, 530));
+        }
+        var rtb = new RenderTargetBitmap(400, 600, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(dv);
+        rtb.Freeze();
+        return rtb;
     }
 
     private static void Check(bool ok, string message)

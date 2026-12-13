@@ -10,6 +10,21 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.FirstOrDefault() == "--screenshot")
+        {
+            AttachConsole(-1);
+            try
+            {
+                await SelfTest.Screenshots(e.Args.ElementAtOrDefault(1) ?? "screenshots");
+                Shutdown(0);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("screenshot FAILED: " + ex);
+                Shutdown(1);
+            }
+            return;
+        }
         if (e.Args.FirstOrDefault() == "--selftest")
         {
             AttachConsole(-1);   // WinExe has no console of its own; borrow the parent's

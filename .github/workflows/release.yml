@@ -35,9 +35,36 @@ jobs:
       - name: Self-test
         shell: pwsh
         run: |
-          $p = Start-Process publish/ArchiveArchiver.exe -ArgumentList '--selftest' -Wait -PassThru
+          $p = Start-Process publish/ArchiveArchiver.exe -ArgumentList '--selftest' -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { throw "selftest failed ($($p.ExitCode))" }
           if ((Get-ChildItem publish).Count -ne 1) { throw "publish is not a single file: $(Get-ChildItem publish)" }
+
+      # The file tests (move, icons, Bilgi.html, Kütüphane.html, covers, disc, undo) need a real video: a 2 s test pattern.
+      - name: Self-test with a video
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress | Out-Null
+            $env:Path += ";$env:ChocolateyInstall\bin"
+          }
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=1920x800:rate=24 -f lavfi -i sine=frequency=440 -t 2 -c:v libx264 -pix_fmt yuv420p -c:a aac -ac 6 "$env:RUNNER_TEMP\sample.mp4"
+          $p = Start-Process publish/ArchiveArchiver.exe -ArgumentList '--selftest',"$env:RUNNER_TEMP\sample.mp4" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "selftest with video failed ($($p.ExitCode))" }
+
+      # The window in a few states, drawn offline: look at a XAML change without a Windows machine.
+      - name: UI screenshots
+        if: github.ref_type != 'tag'
+        shell: pwsh
+        run: |
+          $p = Start-Process publish/ArchiveArchiver.exe -ArgumentList '--screenshot',"$env:RUNNER_TEMP\screenshots" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "screenshots failed ($($p.ExitCode))" }
+
+      - name: Keep screenshots
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arsivci-ekran-goruntuleri
+          path: ${{ runner.temp }}/screenshots/*.png
 
       - name: Rename
         shell: pwsh

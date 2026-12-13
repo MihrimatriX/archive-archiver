@@ -95,6 +95,17 @@ public class MetadataService(Settings s)
         return m;
     }
 
+    /// A TMDb collection on its own, for refreshing a collection folder: name, poster and backdrop on a film's Meta
+    /// (the shape DecorateCollection reads). Null when TMDb doesn't have it.
+    public async Task<Meta?> Collection(int id)
+    {
+        if (s.TmdbKey == "" || await Tmdb($"collection/{id}", "") is not { } x) return null;
+        var m = new Meta { CollectionId = id, CollectionName = NullIfEmpty(Str(x, "name")) };
+        if (Str(x, "poster_path") is { Length: > 0 } p) m.CollectionPosters.Add(Img + "w780" + p);
+        if (Str(x, "backdrop_path") is { Length: > 0 } b) m.CollectionBackdrops.Add(Img + "w1280" + b);
+        return m.CollectionName is null ? null : m;
+    }
+
     // ---------- key test ----------
 
     /// Settings' Test button: one real lookup of Inception with just this key, so a bad key shows before matching.
@@ -159,6 +170,13 @@ public class MetadataService(Settings s)
         else
         {
             m.Runtime = x.TryGetProperty("runtime", out var rt) && rt.ValueKind == JsonValueKind.Number ? rt.GetInt32() : null;
+            if (x.TryGetProperty("belongs_to_collection", out var col) && col.ValueKind == JsonValueKind.Object)
+            {
+                m.CollectionId = col.GetProperty("id").GetInt32();
+                m.CollectionName = NullIfEmpty(Str(col, "name"));
+                if (Str(col, "poster_path") is { Length: > 0 } cp) m.CollectionPosters.Add(Img + "w780" + cp);
+                if (Str(col, "backdrop_path") is { Length: > 0 } cb) m.CollectionBackdrops.Add(Img + "w1280" + cb);
+            }
             if (x.TryGetProperty("credits", out var cr) && cr.TryGetProperty("crew", out var crew))
                 m.Directors = crew.EnumerateArray().Where(c => Str(c, "job") == "Director").Select(c => Str(c, "name")).ToList();
         }
