@@ -309,7 +309,7 @@ public static class SelfTest
         w.HideSettingsForTest();
         w.LayoutForTest(900);
         await Settle();
-        Snap(w, Path.Combine(folder, "6-dar.png"));
+        Snap(w, Path.Combine(folder, "6-dar.png"), 900, 860);
         w.Close();
         try { Wipe(art); }
         catch (IOException) { }   // the window's images may still hold their files; it's %TEMP%
@@ -320,10 +320,11 @@ public static class SelfTest
         for (var i = 0; i < 5; i++) await Application.Current.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
-    private static void Snap(Window w, string path)
+    /// width/height: the window itself can't grow past the build machine's small screen, so its content is laid out
+    /// and drawn at this size directly.
+    private static void Snap(Window w, string path, int width = 1360, int height = 860)
     {
         var root = (FrameworkElement)w.Content;
-        int width = (int)w.Width, height = (int)w.Height;
         root.Measure(new Size(width, height));
         root.Arrange(new Rect(0, 0, width, height));
         root.UpdateLayout();
