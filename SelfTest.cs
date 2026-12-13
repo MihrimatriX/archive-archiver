@@ -326,6 +326,13 @@ public static class SelfTest
     private static void Snap(Window w, string path, int width = 1360, int height = 860)
     {
         var root = (FrameworkElement)w.Content;
+        // an unshown window has no layout pass of its own: texts changed since the last Snap would keep their old size
+        static void Invalidate(DependencyObject d)
+        {
+            if (d is UIElement e) e.InvalidateMeasure();
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) Invalidate(VisualTreeHelper.GetChild(d, i));
+        }
+        Invalidate(root);
         root.Measure(new Size(width, height));
         root.Arrange(new Rect(0, 0, width, height));
         root.UpdateLayout();
