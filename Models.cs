@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Windows.Media;
 
@@ -41,6 +43,11 @@ public class Meta
     public List<string> Logos { get; set; } = [];
     public List<string> Discs { get; set; } = [];
     public Dictionary<int, List<string>> SeasonPosters { get; set; } = [];
+    // TMDb collection the film belongs to ("Yüzüklerin Efendisi Serisi"); used when collection folders are on.
+    public int? CollectionId { get; set; }
+    public string? CollectionName { get; set; }
+    public List<string> CollectionPosters { get; set; } = [];
+    public List<string> CollectionBackdrops { get; set; } = [];
 
     public string Display => Year is null ? Title : $"{Title} ({Year})";
     public string RatingsText => string.Join("  ·  ", Ratings);
@@ -80,6 +87,11 @@ public class MediaItem : INotifyPropertyChanged
     public string Status { get; set { Set(ref field, value); OnPropertyChanged(nameof(Tone)); } } = "Bekliyor";
     public string Tone => ToneOf(Status);
     public bool Include { get; set => Set(ref field, value); } = true;
+    /// Something to look at besides the match: "Kütüphanede zaten var: Film.2160p.mkv (4K · HDR10 · 52,30 GB)".
+    public string? Note { get; set { Set(ref field, value); OnPropertyChanged(nameof(HasNote)); } }
+    public bool HasNote => Note is not null;
+    /// The part of Note about copies already in the library; found once after matching (it reads those files).
+    public string? LibraryCopy { get; set; }
 
     /// Colors the status dot on tiles, in the table and in the log: "ok", "warn", "error", "busy" or "" (grey).
     /// Gets item statuses ("Eşleşti", "Hata: …", "Aranıyor…") and the window's log messages ("Bitti, 2 hata var…").
@@ -90,7 +102,8 @@ public class MediaItem : INotifyPropertyChanged
         // fixable by the user: no match, stale library path, a step skipped, an optional API left out
         _ when status.Contains("bulunamadı", StringComparison.OrdinalIgnoreCase) || status.Contains('⚠') || status == "Kontrol et"
             || status.StartsWith("Kütüphane") || status.StartsWith("Önce") || status.StartsWith("Sonuç yok") => "warn",
-        _ when status.EndsWith('…') => "busy",   // "Aranıyor…", "Taşınıyor…"
+        _ when status.EndsWith('…') || status.StartsWith("Taşınıyor") => "busy",   // "Aranıyor…", "Taşınıyor… %42"
+        _ when status.StartsWith("İptal") => "warn",
         _ when status.StartsWith("Bitti") || status.StartsWith("Eşleştirme bitti") || status.Contains("eşleştirildi") => "ok",
         _ => "",
     };
@@ -112,24 +125,66 @@ public class Settings
     public string TmdbKey { get; set; } = "";
     public string OmdbKey { get; set; } = "";
     public string FanartKey { get; set; } = "";
+    public string OpenSubtitlesKey { get; set; } = "";
     public string Language { get; set; } = "tr-TR";
     public string SourcePath { get; set; } = "";
     public string LibraryPath { get; set; } = "";
 
-    // ponytail: keys stored as plain JSON in the user profile; switch to DPAPI if they ever become paid keys.
+    /// Across drives, also compare SHA-256 of copy and source before the source is deleted (reads the copy once more).
+    public bool VerifyHash { get; set; }
+    /// Films of a TMDb collection go into a shared folder: "Yüzüklerin Efendisi Serisi\The Lord of the Rings (2001)".
+    public bool GroupCollections { get; set; }
+    /// Kütüphane.html at the library's root, rewritten after Uygula, Geri al and İkonları yenile.
+    public bool LibraryPage { get; set; } = true;
+    /// On Uygula, fetch a subtitle from OpenSubtitles for videos that have none in SubtitleLanguages.
+    public bool DownloadSubtitles { get; set; }
+    /// ISO 639-1 codes in order of preference, comma separated: "tr,en".
+    public string SubtitleLanguages { get; set; } = "tr";
+
     // --deneme points this at a throwaway copy
     public static string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ArchiveArchiver", "settings.json");
 
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    private const string Protected = "dpapi:";
+
+    /// API keys are stored encrypted for this Windows user (DPAPI); settings.json from older versions held them as
+    /// plain text and is read as before, then encrypted on the next save. A file copied from another user or PC
+    /// can't be decrypted: those keys come back empty and Ayarlar asks for them again.
     public static Settings Load()
     {
-        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new(); }
+        try
+        {
+            var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new();
+            s.TmdbKey = Unprotect(s.TmdbKey);
+            s.OmdbKey = Unprotect(s.OmdbKey);
+            s.FanartKey = Unprotect(s.FanartKey);
+            s.OpenSubtitlesKey = Unprotect(s.OpenSubtitlesKey);
+            return s;
+        }
         catch { return new(); }
     }
 
     public void Save()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        var onDisk = (Settings)MemberwiseClone();
+        onDisk.TmdbKey = Protect(TmdbKey);
+        onDisk.OmdbKey = Protect(OmdbKey);
+        onDisk.FanartKey = Protect(FanartKey);
+        onDisk.OpenSubtitlesKey = Protect(OpenSubtitlesKey);
+        File.WriteAllText(FilePath, JsonSerializer.Serialize(onDisk, Json));
+    }
+
+    private static readonly byte[] Entropy = "ArchiveArchiver.Settings"u8.ToArray();
+
+    internal static string Protect(string key) => key.Length == 0 ? "" :
+        Protected + Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key), Entropy, DataProtectionScope.CurrentUser));
+
+    internal static string Unprotect(string stored)
+    {
+        if (!stored.StartsWith(Protected)) return stored;   // plain text from an older version
+        try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(stored[Protected.Length..]), Entropy, DataProtectionScope.CurrentUser)); }
+        catch (Exception e) when (e is CryptographicException or FormatException) { return ""; }
     }
 }

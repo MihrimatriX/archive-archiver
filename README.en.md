@@ -30,6 +30,7 @@ E:\Downloads\
 ```
 E:\Archive\
 ├── _arsivci_kayit.txt
+├── Kütüphane.html
 ├── Deadpool (2016)\
 │   ├── Deadpool.2016.1080p.BluRay.x264-SPARKS.mkv
 │   ├── Deadpool.2016.1080p.BluRay.x264-SPARKS.tr.srt
@@ -48,12 +49,14 @@ E:\Archive\
         └── kapak-bluray.jpg
 ```
 
-Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`, `disc.png` and `desktop.ini` files. They make Explorer show the folder with its poster icon, and show the plot summary when you hover over it.
+Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`, `disc.png`, `desktop.ini` and `.arsivci.json` files. They make Explorer show the folder with its poster icon, and show the plot summary when you hover over it.
 
 ## Features
 
 - **Understands release names.** Strips tags like `1080p`, `BluRay`, `x265`, `WEB-DL` and `TR Dublaj`, and extracts the year and the `S01E02` / `1x02` episode number. If a file is just `S01E01.mkv`, the show name comes from the parent folder (`Breaking Bad\Season 1\`).
 - **Picks the right match.** Weighs title similarity, year and popularity, so a `12 Monkeys` file matches the 1995 film rather than a 2026 short. If a match is wrong, search for the right one in the side panel; for a show, the fix applies to every episode.
+- **Guides you step by step.** The *1 Tara › 2 Eşleştir › 3 Uygula* (Scan › Match › Apply) bar at the top shows where you are, and the blue button always does the next step. Dropping a folder on the window makes it the source and scans it.
+- **Filters.** Chips above the list separate the files to check, copies, not found, errors, unticked and moved ones, with counts; the search box filters by name. *Hepsini dahil et* (Include all) ticks or unticks every file shown.
 - **Says when it isn't sure.** If the year disagrees (`Dune 1984` → the 2021 film) or the title isn't an exact fit, the file is flagged yellow **Kontrol et** (Check), so you only look at those.
 - **Preview first.** Nothing moves until you press *Uygula* (Apply).
   - The **grid** view shows each file with the folder icon it will get.
@@ -62,7 +65,9 @@ Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png
 - **Safe with your files.**
   - Never overwrites a file.
   - Logs every move to `_arsivci_kayit.txt`.
-  - Moves across drives copy first, so the source survives an interrupted move.
+  - Moves across drives write a `.arsivci-part` copy first, compare its size (and, if you ask, its SHA-256) with the source, and only then delete the source. If the move is interrupted or you press *Durdur* (Stop), the partial copy is removed and the source stays.
+  - Big moves show progress, speed and time left in the status bar.
+- **Spots copies.** If the same film (or the same episode of a show) is already in the library, or more than one file of it is in this scan, the card is flagged **Kopya** (Copy); the side panel shows resolution, HDR, audio and size of both. Untick the one you don't want.
 - **Keeps file names.** Only the folder is decided; the video keeps its own name. Subtitles named after the video (`.srt`, `.ass`, `.sub/.idx`, `.vtt`…) move with it.
 - **Readable folder names.** The original title is used when it is in Latin script (`Le Fabuleux Destin d'Amélie Poulain`); otherwise the English title, so a Korean or Hindi title stays readable.
 - **3D-looking poster folder icons.** The folder's front flap falls open toward you: paper peeks out of it, light comes from above, the flap has thickness and casts a shadow. The film's wide backdrop is on the front flap. The logo sits right-aligned and sticks out over the folder's top edge; without a logo, the title is written instead. Season folders also get an `S01` badge. Don't like the picture? Select the file and use the **Klasör ikonu** (folder icon) arrows in the right panel to pick another image; *Uygula* (Apply) uses that one.
@@ -78,6 +83,9 @@ Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png
   - `kapak-bluray.jpg`: Blu-ray case, 269 × 148 mm, with a blue "BLU-RAY DISC" band
 
   The format band runs across the top of the front, and the format's name also heads the spine (plain text, not the licensed logos). The front has the high-resolution poster, the spine the logo and year (season for shows), the back a backdrop, tagline, plot, three stills, credits, technical badges and ratings. No free service offers scanned covers, so it is drawn from the artwork and details TMDb, OMDb and Fanart.tv provide.
+- **Library page.** Writes `Kütüphane.html` ("library") at the library's root: every film and show with its poster, rating and badges; search by title or cast, genre and collection filters, sorting by recently added / title / year / rating / size, and a "watched" mark kept in the browser. Works offline, from a NAS or a disc. Also opens from the *Kütüphane* menu.
+- **Collection folders (optional).** Films that belong to a TMDb collection go into a shared folder with its own poster icon: `Yüzüklerin Efendisi Serisi\The Lord of the Rings - The Fellowship of the Ring (2001)\`.
+- **Missing subtitles (optional).** On Apply, downloads a subtitle from OpenSubtitles for videos that have none in your languages (e.g. `tr, en`) and saves it next to the video as `Film.tr.srt`. A subtitle timed for that exact release (matching file hash) wins; machine translations are skipped. Embedded subtitles count, and an untagged `Film.srt` is left alone. Undo deletes what was downloaded.
 - **Disc prep.** Prepares a folder for burning to CD/DVD/Blu-ray (details below).
 
 ## Usage
@@ -87,27 +95,31 @@ Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png
 3. Choose your folders:
    - **Kaynak** (Source): the folder with the scattered files.
    - **Kütüphane** (Library): where the organized archive should go. If left empty, the source folder is organized in place.
-4. **1 Tara** (Scan) finds the videos. Hidden/system files and `sample` files under 300 MB are skipped.
-5. **2 Eşleştir** (Match) fetches the details and shows the folder icons on the cards.
+4. **1 Tara** (Scan, F5) finds the videos; dropping the folder on the window does the same. Hidden/system files and `sample` files under 300 MB are skipped.
+5. **2 Eşleştir** (Match, F6) fetches the details and shows the folder icons on the cards.
    - Select a wrongly matched file and fix it in the side panel.
-   - Untick the files you don't want moved.
+   - Untick the files you don't want moved (Space toggles the selected one).
+   - The yellow **Kontrol et** (Check) and **Kopya** (Copy) chips list only the files worth a look.
    - Switch to the **list** view (top right) to see the target paths.
-6. **3 Uygula** (Apply) asks for confirmation, then moves the files, downloads the artwork and creates the icons, `Bilgi.html` pages and DVD/Blu-ray covers.
-7. **Geri al** (Undo) reverts the library's last Apply: files go back and emptied folders are removed. A file whose old place is taken stays where it is.
+6. **3 Uygula** (Apply, Ctrl+Enter) asks for confirmation, then moves the files, downloads the artwork and creates the icons, `Bilgi.html` pages, DVD/Blu-ray covers and `Kütüphane.html`. While it moves, **Durdur** (Stop, Esc) stops before the next file.
+7. **Kütüphane › Son Uygula'yı geri al** (Library › Undo last Apply) reverts the library's last Apply: files go back, downloaded subtitles and emptied folders are removed. A file whose old place is taken stays where it is.
 
-**İkonları yenile** (Refresh icons) rebuilds the artwork, icons, `Bilgi.html` pages and DVD/Blu-ray covers of folders already organized in the library. A `Bilgi.txt` or `kapak.jpg` written by an older version is replaced by the new files along the way.
+Shortcuts: F5 scan · F6 match · Ctrl+Enter next step · Ctrl+F filter · Space include/exclude · Ctrl+L log · Ctrl+, settings · Esc stop/close.
+
+**Kütüphane › İkonları ve sayfaları yenile** (Library › Refresh icons and pages) rebuilds the artwork, icons, `Bilgi.html` pages and DVD/Blu-ray covers of folders already organized in the library. A `Bilgi.txt` or `kapak.jpg` written by an older version is replaced by the new files along the way.
 
 ## API keys
 
-All three keys are free. At least **TMDb** or **OMDb** is required; all three together give the best results.
+All keys are free. At least **TMDb** or **OMDb** is required; all three together give the best results.
 
 | Service | Provides | Key |
 |---|---|---|
 | [TMDb](https://www.themoviedb.org/settings/api) | Search, localized title and plot, poster, backdrop, logo, cast | v3 API key or v4 read access token; both work |
 | [OMDb](https://www.omdbapi.com/apikey.aspx) | IMDb, Rotten Tomatoes, Metacritic ratings, awards | Sent by email; it only works after you click the activation link in that email |
 | [Fanart.tv](https://fanart.tv/get-an-api-key/) | HD logos, high-resolution posters, season posters, disc art | Optional |
+| [OpenSubtitles.com](https://www.opensubtitles.com/consumers) | Missing subtitles | Optional; only used with *Eksik altyazıyı indir* (Download missing subtitles) on. Downloads per day are limited; when they run out, Arşivci stops looking for the rest of the run |
 
-With **Bilgi dili** (Info language) set to *Türkçe*, titles without a Turkish plot summary fall back to the English one. Settings are stored as plain text in `%APPDATA%\ArchiveArchiver\settings.json`.
+With **Bilgi dili** (Info language) set to *Türkçe*, titles without a Turkish plot summary fall back to the English one. Settings are stored in `%APPDATA%\ArchiveArchiver\settings.json`; API keys are encrypted for your Windows user (DPAPI). Plain-text keys from older versions are read and encrypted on the next save. Moved to another PC, the file's keys must be entered again.
 
 ## Disc prep
 
@@ -122,7 +134,8 @@ Burn the folder's **contents**, not the folder itself, to the root of the disc.
 ## Notes
 
 - **Folders show as "read-only".** Windows only shows a custom folder icon when this flag is set. The files inside are not affected.
-- **Log file:** each line of `_arsivci_kayit.txt` holds `date ⇥ from ⇥ to`; *Geri al* reads it.
+- **Log file:** each line of `_arsivci_kayit.txt` holds `date ⇥ from ⇥ to`; downloaded subtitles are written as `#made ⇥ path`. *Geri al* reads it.
+- **`.arsivci.json`:** a hidden file in each film/show folder with its TMDb id, details and badges. *İkonları yenile* (Refresh) and `Kütüphane.html` read it instead of asking the APIs again. Folders from older versions get one on their first refresh.
 - **Only one window at a time.** Two windows could share the settings and try to move the same files.
 
 ## Building from source
@@ -143,6 +156,9 @@ This produces `publish\ArchiveArchiver.exe`, a single file with .NET, WPF and Me
 
 # + move, icon, Bilgi.html, DVD/Blu-ray cover and disc tests; runs in a temp folder, no network
 (Start-Process .\publish\ArchiveArchiver.exe '--selftest','C:\path\sample.mp4' -Wait -PassThru).ExitCode
+
+# screenshots of the window in a few states (made-up posters, no network)
+(Start-Process .\publish\ArchiveArchiver.exe '--screenshot','C:\path\shots' -Wait -PassThru).ExitCode
 ```
 
 ### Sandbox mode
@@ -155,12 +171,25 @@ Try the whole window without touching your real files. It builds a fake download
 
 ### Releasing
 
+Every push to `main` publishes a new release. The [release workflow](.github/workflows/release.yml) builds the exe and runs the self-tests (including the file tests, on a 2-second test video); if they all pass it tags the next patch after the last `v*` tag (`v1.3.0` → `v1.3.1`), creates the release and attaches `Arsivci-1.3.1-win-x64.exe`. If a test fails, nothing is released.
+
+In the commit message (the PR title, for a squash merge):
+
+| Write | Result |
+|---|---|
+| nothing | patch: `v1.3.0` → `v1.3.1` |
+| `#minor` | `v1.3.0` → `v1.4.0` |
+| `#major` | `v1.3.0` → `v2.0.0` |
+| `[skip release]` | built and tested, no release |
+
+For an exact version number, push the tag yourself:
+
 ```powershell
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.5.0
+git push origin v1.5.0
 ```
 
-The [release workflow](.github/workflows/release.yml) builds the exe, runs the self-test, creates the release and attaches `Arsivci-1.2.0-win-x64.exe`. Every push to `main` runs the same build and test; the exe is kept as an artifact on the Actions page.
+Pull requests and manual runs get the same build and tests without a release; the exe and screenshots of the window are kept as artifacts on the Actions page.
 
 ## Built with
 

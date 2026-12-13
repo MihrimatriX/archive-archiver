@@ -43,10 +43,15 @@ public static class Organizer
     public static string FolderName(Meta m) => m.Year is null ? FolderTitle(m) : $"{FolderTitle(m)} ({m.Year})";
 
     /// Only the folder is decided here; the video keeps its own file name (and so do its subtitles).
-    public static string Target(MediaItem it, string library)
+    /// collections: a film that belongs to a TMDb collection goes one level deeper, into the collection's folder
+    /// ("Yüzüklerin Efendisi Serisi\The Lord of the Rings (2001)\").
+    public static string Target(MediaItem it, string library, bool collections = false)
     {
         var file = Path.GetFileName(it.SourcePath);
-        var folder = Path.Combine(library, FolderName(it.Meta!));
+        var m = it.Meta!;
+        if (collections && it.Kind == MediaKind.Movie && m.CollectionName is { Length: > 0 } c && Safe(c) is { Length: > 0 } cf)
+            library = Path.Combine(library, cf);
+        var folder = Path.Combine(library, FolderName(m));
         return it.Kind == MediaKind.Movie
             ? Path.Combine(folder, file)
             : Path.Combine(folder, $"Season {it.Parsed.Season:00}", file);
@@ -55,7 +60,10 @@ public static class Organizer
     // ---------- move ----------
 
     /// Moves the video and its same-named subtitles. Never overwrites: an existing target is an error.
-    public static async Task Move(MediaItem it, string logFile)
+    /// Across drives the copy is checked before the source goes (see FileMover); progress gets the video's bytes so far.
+    /// Cancelling stops before or during the video: what is half-copied is removed, the source stays.
+    public static async Task Move(MediaItem it, string logFile, bool verifyHash = false,
+                                  IProgress<long>? progress = null, CancellationToken ct = default)
     {
         var src = it.SourcePath;
         var dst = it.TargetPath;
@@ -73,52 +81,67 @@ public static class Organizer
             if (SubExt.Contains(Path.GetExtension(sub)) && !File.Exists(to)) moves.Add((sub, to));
         }
 
-        foreach (var (from, to) in moves)
+        for (var i = 0; i < moves.Count; i++)
         {
-            await Task.Run(() => File.Move(from, to));   // cross-drive moves copy first, so the source survives a failure
+            var (from, to) = moves[i];
+            // the video first and with progress; its subtitles are small and follow without a cancel check,
+            // so a video never arrives without them
+            await FileMover.Move(from, to, verifyHash, i == 0 ? progress : null, i == 0 ? ct : CancellationToken.None);
             File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm}\t{from}\t{to}{Environment.NewLine}");
         }
     }
+
+    /// A file Arşivci created rather than moved (a downloaded subtitle): logged so Geri al deletes it again.
+    public static void LogMade(string logFile, string path) =>
+        File.AppendAllText(logFile, $"#made\t{path}{Environment.NewLine}");
 
     // ---------- undo ----------
 
     // The log groups moves under "#run ⇥ date ⇥ id"; undoing a run writes "#undone ⇥ id" before its moves back,
     // so those reverse moves never count as part of a run. Lines from before runs were marked belong to none.
-    private static readonly string[] Made = ["folder.jpg", "folder.ico", "fanart.jpg", "logo.png", "disc.png", "desktop.ini", "Bilgi.html", "Bilgi.txt", "kapak.jpg", "kapak-dvd.jpg", "kapak-bluray.jpg"];
+    private static readonly string[] Made = ["folder.jpg", "folder.ico", "fanart.jpg", "logo.png", "disc.png", "desktop.ini", "Bilgi.html", "Bilgi.txt",
+                                             "kapak.jpg", "kapak-dvd.jpg", "kapak-bluray.jpg", Sidecar.FileName];
 
     public static void StartRun(string logFile) =>
         File.AppendAllText(logFile, $"#run\t{DateTime.Now:yyyy-MM-dd HH:mm}\t{Guid.NewGuid():N}{Environment.NewLine}");
 
-    /// The newest run that moved something and isn't undone yet: its id and moves, newest move first.
-    public static (string Id, List<(string From, string To)> Moves)? LastRun(string logFile)
+    /// The newest run that moved something and isn't undone yet: its id, its moves (newest first) and the files it created.
+    public static (string Id, List<(string From, string To)> Moves, List<string> Created)? LastRun(string logFile)
     {
         if (!File.Exists(logFile)) return null;
-        var runs = new List<(string Id, List<(string, string)> Moves)>();
+        var runs = new List<(string Id, List<(string From, string To)> Moves, List<string> Created)>();
         var undone = new HashSet<string>();
-        List<(string, string)>? current = null;
+        List<(string, string)>? moves = null;
+        List<string>? created = null;
         foreach (var p in File.ReadLines(logFile).Select(l => l.Split('\t')))
         {
-            if (p is ["#run", _, var id]) runs.Add((id, current = []));
-            else if (p is ["#undone", var u]) { undone.Add(u); current = null; }
-            else if (p is [_, var from, var to] && current is not null) current.Add((from, to));
+            if (p is ["#run", _, var id]) runs.Add((id, moves = [], created = []));
+            else if (p is ["#undone", var u]) { undone.Add(u); moves = null; created = null; }
+            else if (p is ["#made", var made]) created?.Add(made);
+            else if (p is [_, var from, var to]) moves?.Add((from, to));
         }
         var last = runs.FindLast(r => !undone.Contains(r.Id) && r.Moves.Count > 0);
-        return last.Id is null ? null : (last.Id, Enumerable.Reverse(last.Moves).ToList());
+        return last.Id is null ? null : (last.Id, Enumerable.Reverse(last.Moves).ToList(), last.Created);
     }
 
     /// Moves a run's files back. Never overwrites: a file whose old place is taken (or that is gone) stays put and is
     /// returned as skipped. Folders under the library left without videos lose what Decorate made, then go if empty.
-    public static async Task<List<string>> Undo(string logFile, string library, string id, List<(string From, string To)> moves)
+    public static async Task<List<string>> Undo(string logFile, string library, string id, List<(string From, string To)> moves,
+                                                IEnumerable<string>? created = null)
     {
         File.AppendAllText(logFile, $"#undone\t{id}{Environment.NewLine}");
         var skipped = new List<string>();
         var lib = Path.GetFullPath(library).TrimEnd('\\');
         var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // what the run downloaded (subtitles) goes first, so its folder can empty out below
+        foreach (var f in created ?? [])
+            try { if (File.Exists(f)) { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); } }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { skipped.Add(f); }
         foreach (var (from, to) in moves)
         {
             if (!File.Exists(to) || File.Exists(from)) { skipped.Add(to); continue; }
             Directory.CreateDirectory(Path.GetDirectoryName(from)!);
-            await Task.Run(() => File.Move(to, from));
+            await FileMover.Move(to, from);
             File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm}\t{to}\t{from}{Environment.NewLine}");
             // the season folder and its show folder, up to (not including) the library
             for (var d = Path.GetDirectoryName(Path.GetFullPath(to)); d is not null && d.Length > lib.Length
@@ -151,14 +174,13 @@ public static class Organizer
 
     // ---------- folder decoration ----------
 
-    /// Downloads artwork, builds folder.ico + desktop.ini, the DVD and Blu-ray covers, and writes Bilgi.html.
-    /// Must run on the UI thread (WPF imaging).
+    /// Downloads artwork, builds folder.ico + desktop.ini, the DVD and Blu-ray covers, writes Bilgi.html and the
+    /// hidden .arsivci.json the library page and İkonları yenile read. Must run on the UI thread (WPF imaging).
     /// Artwork already in the folder is kept unless refresh; a refresh only replaces what downloads again.
     public static async Task Decorate(string folder, Meta m, int? season, bool refresh = false)
     {
         var posters = season is int n && m.SeasonPosters.TryGetValue(n, out var sp) ? sp.Concat(m.Posters) : m.Posters;
         var jpg = Path.Combine(folder, "folder.jpg");
-        var ico = Path.Combine(folder, "folder.ico");
 
         // The artwork files don't depend on each other: download them all at once.
         List<(IEnumerable<string> Urls, string File)> artwork = [(posters, "folder.jpg")];
@@ -168,24 +190,7 @@ public static class Organizer
 
         // Front panel: the film's wide backdrop; season folders use their own poster so seasons look different.
         var front = season is null && File.Exists(Path.Combine(folder, "fanart.jpg")) ? Path.Combine(folder, "fanart.jpg") : jpg;
-        if (File.Exists(front))
-        {
-            var icon = await MakeIcon(front, Art(folder, season, "logo.png"), FolderTitle(m), season);
-            WriteVisible(ico, f => File.WriteAllBytes(f, icon));
-            var tip = m.Overview.Replace("\r", " ").Replace("\n", " ");
-            if (tip.Length > 250) tip = tip[..250] + "…";
-            WriteVisible(Path.Combine(folder, "desktop.ini"), f => File.WriteAllText(f,
-                $"[.ShellClassInfo]\r\nInfoTip={tip}\r\n[ViewState]\r\nMode=\r\nVid=\r\nFolderType=Videos\r\n",
-                Encoding.Unicode));   // UTF-16 so Turkish characters in InfoTip survive
-
-            foreach (var art in new[] { "folder.jpg", "folder.ico", "fanart.jpg", "logo.png", "disc.png" })
-                if (File.Exists(Path.Combine(folder, art))) File.SetAttributes(Path.Combine(folder, art), FileAttributes.Hidden);
-            File.SetAttributes(Path.Combine(folder, "desktop.ini"), FileAttributes.Hidden | FileAttributes.System);
-            // The official API adds IconResource (kept relative, so it still works from a CD), marks the folder
-            // read-only and tells Explorer properly; a hand-written desktop.ini is often ignored until a reboot.
-            SetFolderIcon(folder, "folder.ico");
-            File.SetAttributes(folder, File.GetAttributes(folder) | FileAttributes.ReadOnly);
-        }
+        await SetIcon(folder, front, Art(folder, season, "logo.png"), FolderTitle(m), season, m.Overview);
 
         // MediaInfo reads can take a while per file
         var tech = await Task.Run(() => Directory.EnumerateFiles(folder).Where(IsVideo).Order().Select(ReadTech).ToList());
@@ -193,8 +198,47 @@ public static class Organizer
             foreach (var (file, jpeg) in await MakeCovers(folder, m, season, posters, tech))
                 WriteVisible(Path.Combine(folder, file), f => File.WriteAllBytes(f, jpeg));
         WriteVisible(Path.Combine(folder, "Bilgi.html"), f => File.WriteAllText(f, InfoHtml(folder, m, season, tech), new UTF8Encoding(true)));
+        var titleFolder = season is null ? Path.GetFullPath(folder) : Path.GetDirectoryName(Path.GetFullPath(folder))!;
+        // inside its collection's folder (Target put it there) -> remember the collection for the library page
+        var inCollection = m.CollectionName is { } c && string.Equals(Path.GetFileName(Path.GetDirectoryName(titleFolder)), Safe(c), StringComparison.OrdinalIgnoreCase);
+        Sidecar.Update(titleFolder, m, tech.SelectMany(t => t.Badges), season is not null, inCollection ? m.CollectionName : null);
         if (refresh)   // what older versions wrote: the plain-text page, the single DVD cover
             foreach (var old in new[] { "Bilgi.txt", "kapak.jpg" }) File.Delete(Path.Combine(folder, old));
+    }
+
+    /// A collection's folder ("Yüzüklerin Efendisi Serisi"): its poster and backdrop, the folder icon, and a sidecar
+    /// that marks it as a collection. No Bilgi.html or covers: those belong to the films inside.
+    public static async Task DecorateCollection(string folder, Meta film, bool refresh = false)
+    {
+        await Task.WhenAll(new[] { (film.CollectionPosters, "folder.jpg"), (film.CollectionBackdrops, "fanart.jpg") }
+            .Where(a => refresh || !File.Exists(Path.Combine(folder, a.Item2)))
+            .Select(a => MetadataService.Download(a.Item1, Path.Combine(folder, a.Item2))));
+        var front = new[] { "fanart.jpg", "folder.jpg" }.Select(f => Path.Combine(folder, f)).FirstOrDefault(File.Exists);
+        var name = film.CollectionName ?? Path.GetFileName(folder);
+        if (front is not null) await SetIcon(folder, front, null, name, null, "");
+        var old = Sidecar.Read(folder);
+        Sidecar.Write(folder, new SidecarData { Kind = "collection", TmdbId = film.CollectionId, Title = name, Added = old?.Added ?? DateTime.Now });
+    }
+
+    /// folder.ico from front (+ logo or title), desktop.ini pointing at it with tip as the hover text, artwork hidden.
+    private static async Task SetIcon(string folder, string front, string? logo, string title, int? season, string tip)
+    {
+        if (!File.Exists(front)) return;
+        var icon = await MakeIcon(front, logo, title, season);
+        WriteVisible(Path.Combine(folder, "folder.ico"), f => File.WriteAllBytes(f, icon));
+        tip = tip.Replace("\r", " ").Replace("\n", " ");
+        if (tip.Length > 250) tip = tip[..250] + "…";
+        WriteVisible(Path.Combine(folder, "desktop.ini"), f => File.WriteAllText(f,
+            $"[.ShellClassInfo]\r\nInfoTip={tip}\r\n[ViewState]\r\nMode=\r\nVid=\r\nFolderType=Videos\r\n",
+            Encoding.Unicode));   // UTF-16 so Turkish characters in InfoTip survive
+
+        foreach (var art in new[] { "folder.jpg", "folder.ico", "fanart.jpg", "logo.png", "disc.png" })
+            if (File.Exists(Path.Combine(folder, art))) File.SetAttributes(Path.Combine(folder, art), FileAttributes.Hidden);
+        File.SetAttributes(Path.Combine(folder, "desktop.ini"), FileAttributes.Hidden | FileAttributes.System);
+        // The official API adds IconResource (kept relative, so it still works from a CD), marks the folder
+        // read-only and tells Explorer properly; a hand-written desktop.ini is often ignored until a reboot.
+        SetFolderIcon(folder, "folder.ico");
+        File.SetAttributes(folder, File.GetAttributes(folder) | FileAttributes.ReadOnly);
     }
 
     /// The folder's own artwork file or, for a season folder, its show's. Full path; null if neither has it.
@@ -442,6 +486,9 @@ public static class Organizer
             new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), 26, Brushes.White, 1.0);
     }
 
+    /// Self-test screenshots: the 256px folder icon for an image already in memory.
+    internal static BitmapSource SampleIcon(BitmapSource front, string title, int? season) => Render(256, LeanImage(front), null, title, season);
+
     /// One icon frame. Must run on an STA thread (the UI thread in the app).
     private static BitmapSource Render(int size, BitmapSource card, BitmapSource? logo, string? title, int? season)
     {
@@ -535,6 +582,51 @@ public static class Organizer
         if (external.Count > 0) t.Rows.Add(("Harici altyazı", string.Join(", ", external)));
         return t;
     }
+
+    /// Which of the wanted languages ("tr", "en") the video already has subtitles in: a file next to it tagged with
+    /// the language ("Film.tr.srt", "Film.turkish.srt") or a subtitle stream inside it. An untagged "Film.srt" counts
+    /// as every language: it is the user's own and nothing should be fetched over it.
+    public static HashSet<string> SubtitleLanguages(string video, IEnumerable<string> wanted)
+    {
+        var have = new HashSet<string>();
+        var names = wanted.ToDictionary(w => w, w =>
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { w };
+            try
+            {
+                var c = CultureInfo.GetCultureInfo(w);
+                set.UnionWith([c.TwoLetterISOLanguageName, c.ThreeLetterISOLanguageName, c.EnglishName, c.NativeName, c.DisplayName]);
+                if (w == "tr") set.Add("tur");
+            }
+            catch (CultureNotFoundException) { }
+            return set;
+        });
+        void Add(string label)
+        {
+            label = label.Trim();
+            foreach (var (code, set) in names)
+                if (set.Contains(label) || set.Any(n => n.Length > 3 && label.StartsWith(n, StringComparison.OrdinalIgnoreCase))) have.Add(code);
+        }
+
+        var stem = Path.GetFileNameWithoutExtension(video);
+        foreach (var sub in Directory.EnumerateFiles(Path.GetDirectoryName(video)!, stem + ".*").Where(f => SubExt.Contains(Path.GetExtension(f))))
+        {
+            var tags = Path.GetFileNameWithoutExtension(sub)[stem.Length..].Split('.', StringSplitOptions.RemoveEmptyEntries);
+            if (tags.Length == 0) return names.Keys.ToHashSet();
+            foreach (var t in tags) Add(t);
+        }
+        try
+        {
+            var mi = new MediaInfoWrapper(video, null);
+            if (mi.Success) foreach (var s in mi.Subtitles) Add(s.Language ?? "");
+        }
+        catch (Exception) { }   // unreadable: then only the files next to it count
+        return have;
+    }
+
+    /// "4K · HDR10 · 5.1 · 52,30 GB": enough to tell two copies of the same film apart.
+    public static string Describe(string file) =>
+        string.Join(" · ", ReadTech(file).Badges.Distinct().Append(FormatSize(new FileInfo(file).Length)));
 
     /// The badge for a video's picture size: "4K", "1080p", "720p" or "SD".
     /// Either side reaching a class counts: scope films are short (1920×800), HDV is narrow (1440×1080).

@@ -23,6 +23,7 @@ E:\İndirilenler\
 ```
 E:\Arşiv\
 ├── _arsivci_kayit.txt
+├── Kütüphane.html
 ├── Deadpool (2016)\
 │   ├── Deadpool.2016.1080p.BluRay.x264-SPARKS.mkv
 │   ├── Deadpool.2016.1080p.BluRay.x264-SPARKS.tr.srt
@@ -41,12 +42,14 @@ E:\Arşiv\
         └── kapak-bluray.jpg
 ```
 
-Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`, `disc.png`, `desktop.ini` dosyaları bulunur. Bunlar Gezgin'de klasörün afişli ikonla görünmesini ve üzerine gelince konu özetinin çıkmasını sağlar.
+Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`, `disc.png`, `desktop.ini` ve `.arsivci.json` dosyaları bulunur. Bunlar Gezgin'de klasörün afişli ikonla görünmesini ve üzerine gelince konu özetinin çıkmasını sağlar.
 
 ## Özellikler
 
 - **Dosya adını anlar.** `1080p`, `BluRay`, `x265`, `WEB-DL`, `TR Dublaj` gibi etiketleri atar; yılı ve `S01E02` / `1x02` bölüm bilgisini çıkarır. Dosyanın adı sadece `S01E01.mkv` ise dizi adını üst klasörden (`Breaking Bad\Season 1\`) alır.
 - **Doğru eşleşmeyi seçer.** Başlık benzerliğine, yıla ve popülerliğe bakar: `12 Monkeys` dosyası 2026 yapımı bir kısa filmle değil, 1995 filmiyle eşleşir. Yanlış eşleşen bir dosyayı sağ panelden arayıp düzeltebilirsin; düzeltme dizinin tüm bölümlerine uygulanır.
+- **Adım adım yönlendirir.** Üstteki *1 Tara › 2 Eşleştir › 3 Uygula* çubuğu nerede olduğunu gösterir; mavi düğme hep sıradaki adımı yapar. Klasörü pencereye sürükleyip bırakmak da kaynak olarak seçip tarar.
+- **Filtreler.** Listenin üstündeki çipler *Kontrol et*, *Kopya*, *Bulunamadı*, *Hata*, *Dahil değil* ve *Taşındı* dosyaları sayılarıyla ayırır; arama kutusu ada göre süzer. *Hepsini dahil et* görünen dosyaları tek seferde işaretler.
 - **Emin olmadığını söyler.** Yıl tutmuyorsa (`Dune 1984` → 2021 yapımı) ya da başlık tam uymuyorsa dosya sarı **Kontrol et** ile işaretlenir; yalnızca bunlara bir göz atman yeter.
 - **Önce önizleme.** *Uygula*'ya basana kadar hiçbir dosya taşınmaz.
   - **Izgara** görünümünde her dosya, oluşturulacak klasör ikonuyla görünür.
@@ -55,7 +58,9 @@ Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`
 - **Dosyalarına zarar vermez.**
   - Hiçbir dosyanın üzerine yazmaz.
   - Her taşıma `_arsivci_kayit.txt` dosyasına kaydedilir.
-  - Farklı sürücüye taşırken önce kopyalar; işlem yarıda kalırsa kaynak yerinde durur.
+  - Farklı sürücüye taşırken önce `.arsivci-part` uzantılı bir kopya yazar, boyutunu (istersen SHA-256 özetini) kaynakla karşılaştırır, ancak ondan sonra kaynağı siler. İşlem yarıda kalırsa ya da *Durdur*'a basarsan yarım kopya silinir, kaynak yerinde durur.
+  - Büyük taşımalarda durum çubuğu ilerlemeyi, hızı ve kalan süreyi gösterir.
+- **Kopyaları yakalar.** Aynı film (ya da dizide aynı bölüm) kütüphanede zaten varsa veya bu taramada birden fazla dosya varsa kart **Kopya** ile işaretlenir; sağ panel iki dosyanın çözünürlük, HDR, ses ve boyut bilgisini yan yana gösterir. İstemediğinin işaretini kaldırman yeter.
 - **Dosya adlarına dokunmaz.** Uygulama yalnızca klasörü belirler. Videoyla aynı adı taşıyan altyazılar (`.srt`, `.ass`, `.sub/.idx`, `.vtt`…) videoyla birlikte taşınır.
 - **Okunur klasör adları.** Orijinal ad Latin alfabesindeyse klasör onu kullanır (`Le Fabuleux Destin d'Amélie Poulain`). Değilse İngilizce adı kullanır, böylece Korece ya da Hintçe bir başlık da okunabilir kalır.
 - **3D görünümlü, afişli klasör ikonu.** Klasörün ön kapağı izleyiciye doğru açılmış durur: içinden kâğıtlar görünür, üstten ışık alır, kalınlığı ve yere düşen gölgesi vardır. Ön kapakta filmin geniş görseli var. Logo sağa yaslı durur ve klasörün üst kenarından dışarı taşar; logo yoksa filmin adı yazılır. Dizi sezonlarında bir de `S01` rozeti bulunur. Resmi beğenmezsen dosyayı seç, sağ paneldeki **Klasör ikonu** oklarıyla başka bir görsel seç; *Uygula* onu kullanır.
@@ -71,6 +76,9 @@ Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`
   - `kapak-bluray.jpg`: Blu-ray kutusu, 269 × 148 mm, mavi "BLU-RAY DISC" şeridiyle
 
   Format şeridi ön yüzün üstünde durur, format adı sırtın tepesinde de yazar (resmi logolar değil, düz yazı). Ön yüzde yüksek çözünürlüklü afiş, sırtta logo ve yıl (dizide sezon), arkada arka plan görseli, slogan, konu, üç sahne, künye, teknik rozetler ve puanlar bulunur. Hazır taranmış kapak sunan ücretsiz bir servis olmadığı için kapak TMDb, OMDb ve Fanart.tv'den gelen görsel ve bilgilerle çizilir.
+- **Kütüphane sayfası.** Kütüphanenin köküne `Kütüphane.html` yazar: bütün film ve diziler afişleriyle, puan ve rozetleriyle; ada, oyuncuya göre arama, tür ve koleksiyon filtresi, son eklenen / ad / yıl / puan / boyut sıralaması ve "izlendi" işareti (tarayıcıda saklanır). İnternetsiz, NAS'tan ya da diskten açılır. *Kütüphane* menüsündeki **Kütüphane sayfasını aç** ile de açılır.
+- **Koleksiyon klasörleri (isteğe bağlı).** Açıksa bir TMDb koleksiyonuna ait filmler ortak, afiş ikonlu bir klasöre girer: `Yüzüklerin Efendisi Serisi\The Lord of the Rings - The Fellowship of the Ring (2001)\`.
+- **Eksik altyazı (isteğe bağlı).** Açıksa Uygula, seçtiğin dilde (ör. `tr, en`) altyazısı olmayan videolar için OpenSubtitles'tan bir altyazı indirir ve `Film.tr.srt` olarak videonun yanına koyar. Önce dosya özeti tutan, yani tam o sürüme göre zamanlanmış altyazıyı seçer; makine çevirilerini almaz. Gömülü altyazılar da sayılır, etiketsiz bir `Film.srt` varsa dokunmaz. İndirilenler *Geri al* ile silinir.
 - **Disk hazırla.** Bir klasörü CD/DVD/Blu-ray'e hazırlar (ayrıntılar aşağıda).
 
 ## Kullanım
@@ -78,27 +86,31 @@ Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`
 1. **İndir ve çalıştır.** Exe imzasız olduğu için Windows "bilgisayarınızı korudu" uyarısı verebilir: **Ek bilgi → Yine de çalıştır**.
 2. **Ayarlar**'dan API anahtarlarını gir (aşağıdaki tabloya bak). Her anahtarın yanındaki **Test et**, o anahtarla örnek bir film çeker ve çalışıp çalışmadığını hemen altına yazar; *Kaydet*'e basmadan da dener.
 3. **Kaynak** olarak dağınık dosyaların olduğu klasörü, **Kütüphane** olarak düzenli arşivin gideceği klasörü seç. Kütüphane boş bırakılırsa kaynak klasörün içi düzenlenir.
-4. **1 Tara**: videoları bulur. Gizli/sistem dosyaları ve 300 MB'tan küçük `sample` dosyaları atlanır.
-5. **2 Eşleştir**: bilgileri getirir ve kartlarda klasör ikonlarını gösterir.
+4. **1 Tara** (F5): videoları bulur. Klasörü pencereye sürüklemek de aynı işi yapar. Gizli/sistem dosyaları ve 300 MB'tan küçük `sample` dosyaları atlanır.
+5. **2 Eşleştir** (F6): bilgileri getirir ve kartlarda klasör ikonlarını gösterir.
    - Yanlış eşleşen bir dosyayı seçip sağ panelden düzelt.
-   - Taşınmasını istemediklerinin işaretini kaldır.
+   - Taşınmasını istemediklerinin işaretini kaldır (seçiliyken Boşluk tuşu da olur).
+   - Sarı **Kontrol et** ve **Kopya** çipleriyle yalnızca bakman gerekenleri listele.
    - Hedef yollarını görmek için sağ üstten **Liste** görünümüne geçebilirsin.
-6. **3 Uygula**: onay verdiğinde dosyaları taşır, afişleri indirir; ikonları, `Bilgi.html` sayfalarını ve DVD/Blu-ray kapaklarını oluşturur.
-7. **Geri al**: kütüphanedeki son Uygula'yı geri alır; dosyalar eski yerine döner, boşalan klasörler silinir. Eski yerinde aynı adlı dosya varsa o dosyaya dokunulmaz.
+6. **3 Uygula** (Ctrl+Enter): onay verdiğinde dosyaları taşır, afişleri indirir; ikonları, `Bilgi.html` sayfalarını, DVD/Blu-ray kapaklarını ve `Kütüphane.html`'i oluşturur. Taşıma sürerken **Durdur** (Esc) sıradaki dosyaya geçmeden durur.
+7. **Kütüphane › Son Uygula'yı geri al**: kütüphanedeki son Uygula'yı geri alır; dosyalar eski yerine döner, indirilen altyazılar ve boşalan klasörler silinir. Eski yerinde aynı adlı dosya varsa o dosyaya dokunulmaz.
 
-**İkonları yenile**, kütüphanede daha önce düzenlenmiş klasörlerin afişlerini, ikonlarını, `Bilgi.html` sayfalarını ve DVD/Blu-ray kapaklarını yeniden oluşturur. Eski sürümlerin yazdığı `Bilgi.txt` ve `kapak.jpg` bu sırada yenileriyle değiştirilir.
+Kısayollar: F5 tara · F6 eşleştir · Ctrl+Enter sıradaki adım · Ctrl+F filtrele · Boşluk dahil et/çıkar · Ctrl+L günlük · Ctrl+, ayarlar · Esc durdur/kapat.
+
+**Kütüphane › İkonları ve sayfaları yenile**, kütüphanede daha önce düzenlenmiş klasörlerin afişlerini, ikonlarını, `Bilgi.html` sayfalarını ve DVD/Blu-ray kapaklarını yeniden oluşturur. Eski sürümlerin yazdığı `Bilgi.txt` ve `kapak.jpg` bu sırada yenileriyle değiştirilir.
 
 ## API anahtarları
 
-Üç anahtar da ücretsiz. En az **TMDb** ya da **OMDb** gerekli; en iyi sonucu üçü birlikte verir.
+Anahtarların hepsi ücretsiz. En az **TMDb** ya da **OMDb** gerekli; en iyi sonucu üçü birlikte verir.
 
 | Servis | Ne getirir | Anahtar |
 |---|---|---|
 | [TMDb](https://www.themoviedb.org/settings/api) | Arama, Türkçe ad ve konu, afiş, arka plan, logo, oyuncular | v3 API anahtarı ya da v4 okuma token'ı, ikisi de çalışır |
 | [OMDb](https://www.omdbapi.com/apikey.aspx) | IMDb, Rotten Tomatoes, Metacritic puanları, ödüller | Anahtar e-postayla gelir; e-postadaki etkinleştirme linkine tıklamadan çalışmaz |
 | [Fanart.tv](https://fanart.tv/get-an-api-key/) | HD logo, yüksek çözünürlüklü afiş, sezon afişleri, disk görseli | İsteğe bağlı |
+| [OpenSubtitles.com](https://www.opensubtitles.com/consumers) | Eksik altyazılar | İsteğe bağlı; yalnızca *Eksik altyazıyı indir* açıksa. Anahtarsız hesapların günlük indirme hakkı sınırlıdır, dolunca Arşivci kalan videolar için aramayı bırakır |
 
-**Bilgi dili** *Türkçe* seçiliyken Türkçe konu özeti olmayan yapımlarda İngilizce özet kullanılır. Ayarlar `%APPDATA%\ArchiveArchiver\settings.json` dosyasında düz metin olarak saklanır.
+**Bilgi dili** *Türkçe* seçiliyken Türkçe konu özeti olmayan yapımlarda İngilizce özet kullanılır. Ayarlar `%APPDATA%\ArchiveArchiver\settings.json` dosyasında saklanır; API anahtarları bu Windows kullanıcısına özel olarak şifrelenir (DPAPI). Eski sürümlerin düz metin anahtarları okunur ve ilk kayıtta şifrelenir. Dosyayı başka bir bilgisayara taşırsan anahtarları yeniden girmen gerekir.
 
 ## Disk hazırlama
 
@@ -113,7 +125,8 @@ Diske klasörün **kendisini değil, içindekileri** kök dizine yaz.
 ## Notlar
 
 - **Klasörler "salt okunur" görünüyor.** Windows özel klasör ikonunu ancak bu işaretle gösterir. İçindeki dosyalar etkilenmez.
-- **Kayıt dosyası:** `_arsivci_kayit.txt` her satırda `tarih ⇥ nereden ⇥ nereye` tutar; *Geri al* da buradan okur.
+- **Kayıt dosyası:** `_arsivci_kayit.txt` her satırda `tarih ⇥ nereden ⇥ nereye` tutar; indirilen altyazılar `#made ⇥ yol` satırıyla yazılır. *Geri al* da buradan okur.
+- **`.arsivci.json`:** her film/dizi klasöründeki gizli dosya; TMDb kimliğini, bilgileri ve rozetleri tutar. *İkonları yenile* ve `Kütüphane.html` bundan okur, API'ye tekrar sormaz. Eski sürümlerin klasörleri ilk yenilemede bu dosyayı alır.
 - **Aynı anda tek pencere açılır.** İki pencere aynı ayarları paylaşıp aynı dosyaları taşımaya çalışabilirdi.
 
 ## Kaynaktan derleme
@@ -132,9 +145,14 @@ Komut `publish\ArchiveArchiver.exe` dosyasını üretir. Bu tek dosyanın içind
 # ad ayrıştırma ve eşleştirme testleri (çıkış kodu 0 = geçti)
 (Start-Process .\publish\ArchiveArchiver.exe '--selftest' -Wait -PassThru).ExitCode
 
-# + taşıma, ikon, Bilgi.html, DVD/Blu-ray kapağı ve disk testleri; geçici bir klasörde çalışır, internet kullanmaz
+# + taşıma, ikon, Bilgi.html, Kütüphane.html, DVD/Blu-ray kapağı, disk ve geri alma testleri; geçici bir klasörde çalışır, internet kullanmaz
 (Start-Process .\publish\ArchiveArchiver.exe '--selftest','C:\yol\ornek.mp4' -Wait -PassThru).ExitCode
+
+# pencerenin birkaç hâlinin ekran görüntüsü (uydurma afişlerle, internetsiz)
+(Start-Process .\publish\ArchiveArchiver.exe '--screenshot','C:\yol\ekranlar' -Wait -PassThru).ExitCode
 ```
+
+İlk komut, sürücüler arası taşımayı (kopya, ilerleme, durdurma, doğrulama), API anahtarı şifrelemesini ve ana pencerenin XAML'ının açıldığını da dener.
 
 ### Deneme modu
 
@@ -146,12 +164,25 @@ Pencerenin tamamını gerçek dosyalarına dokunmadan denemek için. `%TEMP%\ars
 
 ### Sürüm çıkarma
 
+`main`'e her push yeni bir sürüm çıkarır. [Release workflow'u](.github/workflows/release.yml) exe'yi derler, self-test'leri (2 saniyelik bir test videosuyla dosya testleri dahil) çalıştırır; hepsi geçerse son `v*` etiketinin bir sonraki yamasını (`v1.3.0` → `v1.3.1`) etiketler, release'i oluşturur ve `Arsivci-1.3.1-win-x64.exe` dosyasını ekler. Testlerden biri kalırsa sürüm çıkmaz.
+
+Commit mesajında (squash merge'de PR başlığında):
+
+| Yazarsan | Sonuç |
+|---|---|
+| hiçbir şey | yama: `v1.3.0` → `v1.3.1` |
+| `#minor` | `v1.3.0` → `v1.4.0` |
+| `#major` | `v1.3.0` → `v2.0.0` |
+| `[skip release]` | derlenir ve test edilir, sürüm çıkmaz |
+
+Belirli bir sürüm numarası istersen etiketi elle gönder:
+
 ```powershell
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.5.0
+git push origin v1.5.0
 ```
 
-[Release workflow'u](.github/workflows/release.yml) exe'yi derler, self-test'i çalıştırır, release'i oluşturur ve `Arsivci-1.2.0-win-x64.exe` dosyasını ekler. Her `main` push'unda da aynı derleme ve test çalışır; exe, Actions sayfasında artifact olarak durur.
+Pull request'lerde ve elle başlatılan çalışmalarda aynı derleme ve testler çalışır, sürüm çıkmaz; exe ve pencerenin ekran görüntüleri Actions sayfasında artifact olarak durur.
 
 ## Kullanılanlar
 
