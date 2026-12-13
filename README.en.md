@@ -171,12 +171,25 @@ Try the whole window without touching your real files. It builds a fake download
 
 ### Releasing
 
+Every push to `main` publishes a new release. The [release workflow](.github/workflows/release.yml) builds the exe and runs the self-tests (including the file tests, on a 2-second test video); if they all pass it tags the next patch after the last `v*` tag (`v1.3.0` → `v1.3.1`), creates the release and attaches `Arsivci-1.3.1-win-x64.exe`. If a test fails, nothing is released.
+
+In the commit message (the PR title, for a squash merge):
+
+| Write | Result |
+|---|---|
+| nothing | patch: `v1.3.0` → `v1.3.1` |
+| `#minor` | `v1.3.0` → `v1.4.0` |
+| `#major` | `v1.3.0` → `v2.0.0` |
+| `[skip release]` | built and tested, no release |
+
+For an exact version number, push the tag yourself:
+
 ```powershell
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.5.0
+git push origin v1.5.0
 ```
 
-The [release workflow](.github/workflows/release.yml) builds the exe, runs the self-test, creates the release and attaches `Arsivci-1.2.0-win-x64.exe`. Every push to `main` runs the same build and tests (including the file tests, on a 2-second test video); the exe and screenshots of the window are kept as artifacts on the Actions page.
+Pull requests and manual runs get the same build and tests without a release; the exe and screenshots of the window are kept as artifacts on the Actions page.
 
 ## Built with
 

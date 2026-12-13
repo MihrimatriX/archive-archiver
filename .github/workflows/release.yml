@@ -1,5 +1,8 @@
-# git tag v1.2.0 && git push origin v1.2.0  ->  builds the single-file exe, self-tests it, publishes the GitHub release with it.
-# Push to main / pull request  ->  same build + self-test; the exe is kept as a downloadable artifact.
+# Push to main  ->  builds the single-file exe, self-tests it and publishes the next release: the last v* tag plus one
+#                  patch (v1.3.0 -> v1.3.1). "#minor" or "#major" in the commit message bumps that part instead
+#                  (v1.4.0, v2.0.0); "[skip release]" builds and tests without releasing.
+# git tag v1.5.0 && git push origin v1.5.0  ->  same, with exactly that version.
+# Pull request / manual run  ->  same build + self-test; the exe and screenshots are kept as artifacts.
 name: Release
 
 on:
@@ -12,22 +15,55 @@ on:
 permissions:
   contents: write
 
+# Two quick pushes to main must not both claim the same next version: their runs queue instead of overlapping.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the tags, to find the last version
+
 
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
 
-      - name: Version from tag
+      - name: Version
         id: ver
         shell: pwsh
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          MESSAGE: ${{ github.event.head_commit.message }}   # via env: a commit message is never pasted into the script
         run: |
-          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart('v') } else { "0.0.0-dev" }
+          $release = 'false'
+          if ($env:REF_TYPE -eq 'tag') {
+            $version = $env:REF_NAME.TrimStart('v'); $release = 'true'
+          }
+          elseif ($env:EVENT -eq 'push' -and $env:REF_NAME -eq 'main' -and $env:MESSAGE -notmatch '\[skip release\]') {
+            # A re-run of this commit's job reuses the version it already got, instead of releasing it twice.
+            $own = git tag --points-at HEAD --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } | Select-Object -First 1
+            if ($own) { $version = $own.TrimStart('v') }
+            else {
+              $last = git tag --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
+                      ForEach-Object { [version]$_.TrimStart('v') } | Sort-Object -Descending | Select-Object -First 1
+              if (-not $last) { $last = [version]'0.0.0' }
+              $version = if ($env:MESSAGE -match '#major') { "$($last.Major + 1).0.0" }
+                         elseif ($env:MESSAGE -match '#minor') { "$($last.Major).$($last.Minor + 1).0" }
+                         else { "$($last.Major).$($last.Minor).$($last.Build + 1)" }
+            }
+            $release = 'true'
+          }
+          else { $version = '0.0.0-dev' }
+          Write-Host "version $version, release $release"
           "version=$version" >> $env:GITHUB_OUTPUT
+          "release=$release" >> $env:GITHUB_OUTPUT
 
       - name: Publish single exe
         run: dotnet publish ArchiveArchiver.csproj -c Release -o publish -p:Version=${{ steps.ver.outputs.version }}
@@ -70,21 +106,24 @@ jobs:
         shell: pwsh
         run: Rename-Item publish/ArchiveArchiver.exe "Arsivci-${{ steps.ver.outputs.version }}-win-x64.exe"
 
+      # Only after every test above passed. A push to main gets its tag here, on the commit that was tested
+      # (a tag made with the workflow's own token starts no second run).
       - name: Publish release
-        if: github.ref_type == 'tag'
+        if: steps.ver.outputs.release == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: v${{ steps.ver.outputs.version }}
           EXE: publish/Arsivci-${{ steps.ver.outputs.version }}-win-x64.exe
         run: |
-          # Re-running the job for the same tag replaces the exe instead of failing on "release already exists".
+          # Re-running the job for the same version replaces the exe instead of failing on "release already exists".
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -eq 0) { gh release upload $env:TAG $env:EXE --clobber }
-          else { gh release create $env:TAG $env:EXE --title "Arşivci $env:TAG" --generate-notes }
+          else { gh release create $env:TAG $env:EXE --target $env:GITHUB_SHA --title "Arşivci $env:TAG" --generate-notes }
+          if ($LASTEXITCODE -ne 0) { throw "release failed" }
 
       - name: Keep as artifact
-        if: github.ref_type != 'tag'
+        if: steps.ver.outputs.release != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Arsivci-win-x64

@@ -164,12 +164,25 @@ Pencerenin tamamını gerçek dosyalarına dokunmadan denemek için. `%TEMP%\ars
 
 ### Sürüm çıkarma
 
+`main`'e her push yeni bir sürüm çıkarır. [Release workflow'u](.github/workflows/release.yml) exe'yi derler, self-test'leri (2 saniyelik bir test videosuyla dosya testleri dahil) çalıştırır; hepsi geçerse son `v*` etiketinin bir sonraki yamasını (`v1.3.0` → `v1.3.1`) etiketler, release'i oluşturur ve `Arsivci-1.3.1-win-x64.exe` dosyasını ekler. Testlerden biri kalırsa sürüm çıkmaz.
+
+Commit mesajında (squash merge'de PR başlığında):
+
+| Yazarsan | Sonuç |
+|---|---|
+| hiçbir şey | yama: `v1.3.0` → `v1.3.1` |
+| `#minor` | `v1.3.0` → `v1.4.0` |
+| `#major` | `v1.3.0` → `v2.0.0` |
+| `[skip release]` | derlenir ve test edilir, sürüm çıkmaz |
+
+Belirli bir sürüm numarası istersen etiketi elle gönder:
+
 ```powershell
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.5.0
+git push origin v1.5.0
 ```
 
-[Release workflow'u](.github/workflows/release.yml) exe'yi derler, self-test'i çalıştırır, release'i oluşturur ve `Arsivci-1.2.0-win-x64.exe` dosyasını ekler. Her `main` push'unda da aynı derleme ve testler (2 saniyelik bir test videosuyla dosya testleri dahil) çalışır; exe ve pencerenin ekran görüntüleri Actions sayfasında artifact olarak durur.
+Pull request'lerde ve elle başlatılan çalışmalarda aynı derleme ve testler çalışır, sürüm çıkmaz; exe ve pencerenin ekran görüntüleri Actions sayfasında artifact olarak durur.
 
 ## Kullanılanlar
 
