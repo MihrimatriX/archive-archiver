@@ -287,8 +287,9 @@ public static class SelfTest
         Settings.FilePath = Path.Combine(art, "settings.json");
         new Settings { TmdbKey = "x", SourcePath = @"E:\İndirilenler", LibraryPath = @"E:\Arşiv", DownloadSubtitles = true, OpenSubtitlesKey = "x", SubtitleLanguages = "tr, en" }.Save();
 
-        var w = new MainWindow { Width = 1360, Height = 860, Left = -30000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
-        try { w.Show(); } catch (Exception e) { Console.WriteLine("Show: " + e.Message); }
+        // Never shown: a shown window can't be wider than the build machine's screen, an unshown one is laid out at
+        // whatever size Snap asks for.
+        var w = new MainWindow { Width = 1360, Height = 860 };
         w.LayoutForTest(1360);
         await Settle();
         Snap(w, Path.Combine(folder, "1-bos.png"));

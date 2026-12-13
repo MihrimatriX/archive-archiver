@@ -1088,6 +1088,7 @@ public partial class MainWindow : FluentWindow
     private void Responsive(double w)
     {
         PathsGrid.Columns = w >= 900 ? 2 : 1;
+        FilterBox.Width = w >= 1100 ? 260 : 180;
         TargetColumn.Visibility = w >= 1050 ? Visibility.Visible : Visibility.Collapsed;
 
         var wide = w >= 1100;
