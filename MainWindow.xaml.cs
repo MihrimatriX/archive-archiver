@@ -864,8 +864,11 @@ public partial class MainWindow : FluentWindow
 
     private void IncludeAll_Click(object sender, RoutedEventArgs e)
     {
-        var on = IncludeAll.IsChecked == true;
-        foreach (var it in view.Cast<MediaItem>().Where(i => i.Status != Moved).ToList()) it.Include = on;
+        // from "some ticked" a click ticks all, like the header box of a mail client
+        var shown = view.Cast<MediaItem>().Where(i => i.Status != Moved).ToList();
+        var on = !shown.All(i => i.Include);
+        foreach (var it in shown) it.Include = on;
+        IncludeAll.IsChecked = on;
     }
 
     // ---------- helpers ----------
@@ -974,6 +977,7 @@ public partial class MainWindow : FluentWindow
         Tiles.SelectedItem = it;
         if (it is not null) Tiles.ScrollIntoView(it);
         DetailBody.Visibility = it is null ? Visibility.Collapsed : Visibility.Visible;
+        Responsive(wideFor ?? ActualWidth);
         DetailHint.Visibility = it is null ? Visibility.Visible : Visibility.Collapsed;
         if (it is not null) SearchBox.Text = it.Parsed.Year is null ? it.Parsed.Title : $"{it.Parsed.Title} {it.Parsed.Year}";
     }
@@ -1070,11 +1074,19 @@ public partial class MainWindow : FluentWindow
     internal void ListViewForTest() => ListViewButton.IsChecked = true;
     internal void ShowSettingsForTest() => OpenSettings();
     internal void HideSettingsForTest() => SettingsOverlay.Visibility = Visibility.Collapsed;
+    private double? wideFor;
+    /// Screenshots are drawn at a fixed size whatever the build machine's screen allows the window to be.
+    internal void LayoutForTest(double width)
+    {
+        wideFor = width;
+        Responsive(width);
+    }
 
     /// Wide: details on the right, poster above text. Narrow: details below the list, poster beside text.
-    private void Responsive()
+    private void Responsive() => Responsive(ActualWidth);
+
+    private void Responsive(double w)
     {
-        var w = ActualWidth;
         PathsGrid.Columns = w >= 900 ? 2 : 1;
         TargetColumn.Visibility = w >= 1050 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1082,7 +1094,9 @@ public partial class MainWindow : FluentWindow
         Grid.SetRow(Detail, wide ? 0 : 1);
         Grid.SetColumn(Detail, wide ? 1 : 0);
         Detail.Width = wide ? 390 : double.NaN;
-        Detail.MaxHeight = wide ? double.PositiveInfinity : 330;
+        Detail.MaxHeight = wide ? double.PositiveInfinity : 300;
+        // below the list there is no room to spare: the pane only shows up once a file is selected
+        Detail.Visibility = wide || List.SelectedItem is not null ? Visibility.Visible : Visibility.Collapsed;
         Detail.Margin = wide ? new Thickness(12, 0, 0, 0) : new Thickness(0, 12, 0, 0);
 
         Grid.SetRow(DetailInfo, wide ? 1 : 0);

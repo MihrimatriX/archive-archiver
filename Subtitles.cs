@@ -52,7 +52,7 @@ public class SubtitleService(string apiKey, IReadOnlyList<string> languages)
         if (MovieHash(video) is { } hash) q["moviehash"] = hash;
 
         // The API wants its parameters sorted and lower-case; otherwise it answers with a redirect to that form.
-        var url = "subtitles?" + string.Join("&", q.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value.ToLowerInvariant())}"));
+        var url = "subtitles?" + string.Join("&", q.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value.ToLowerInvariant()).Replace("%2C", ",")}"));
         using var res = await Send(new HttpRequestMessage(HttpMethod.Get, url), ct);
         if (!res.IsSuccessStatusCode) return null;
         using var doc = await JsonDocument.ParseAsync(await res.Content.ReadAsStreamAsync(ct), cancellationToken: ct);

@@ -289,6 +289,7 @@ public static class SelfTest
 
         var w = new MainWindow { Width = 1360, Height = 860, Left = -30000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
         try { w.Show(); } catch (Exception e) { Console.WriteLine("Show: " + e.Message); }
+        w.LayoutForTest(1360);
         await Settle();
         Snap(w, Path.Combine(folder, "1-bos.png"));
 
@@ -306,10 +307,12 @@ public static class SelfTest
         Snap(w, Path.Combine(folder, "5-ayarlar.png"));
         w.Width = 900;
         w.HideSettingsForTest();
+        w.LayoutForTest(900);
         await Settle();
         Snap(w, Path.Combine(folder, "6-dar.png"));
         w.Close();
-        Wipe(art);
+        try { Wipe(art); }
+        catch (IOException) { }   // the window's images may still hold their files; it's %TEMP%
     }
 
     private static async Task Settle()

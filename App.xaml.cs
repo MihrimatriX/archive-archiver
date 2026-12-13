@@ -10,6 +10,8 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // The tests open and close windows of their own; closing the last one must not end the run early.
+        if (e.Args.FirstOrDefault() is "--screenshot" or "--selftest") ShutdownMode = ShutdownMode.OnExplicitShutdown;
         if (e.Args.FirstOrDefault() == "--screenshot")
         {
             AttachConsole(-1);
