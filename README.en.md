@@ -68,9 +68,10 @@ Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png
   - Logs every move to `_arsivci_kayit.txt`.
   - Moves across drives write a `.arsivci-part` copy first, compare its size (and, if you ask, its SHA-256) with the source, and only then delete the source. If the move is interrupted or you press *Durdur* (Stop), the partial copy is removed and the source stays.
   - Big moves show progress, speed and time left in the status bar.
+  - The *Uygula* (Apply) confirmation says so when the target drive is short of space.
   - Closing the window during a move asks first; if you stop, the partial copy is cleaned up before it closes.
 - **Spots copies.** If the same film (or the same episode of a show) is already in the library, or more than one file of it is in this scan, the card is flagged **Kopya** (Copy); the side panel shows resolution, HDR, audio and size of both. Untick the one you don't want.
-- **Keeps file names.** Only the folder is decided; the video keeps its own name. Subtitles named after the video (`.srt`, `.ass`, `.sub/.idx`, `.vtt`…) move with it.
+- **Keeps file names.** Only the folder is decided; the video keeps its own name. Subtitles named after the video (`.srt`, `.ass`, `.sub/.idx`, `.vtt`…) move with it; so do those in a `Subs` folder beside it, when it is clear which video they belong to.
 - **Readable folder names.** The original title is used when it is in Latin script (`Le Fabuleux Destin d'Amélie Poulain`); otherwise the English title, so a Korean or Hindi title stays readable.
 - **3D-looking poster folder icons.** The folder's front flap falls open toward you: paper peeks out of it, light comes from above, the flap has thickness and casts a shadow. The film's wide backdrop is on the front flap. The logo sits right-aligned and sticks out over the folder's top edge; without a logo, the title is written instead. Season folders also get an `S01` badge. Don't like the picture? Select the file and use the **Klasör ikonu** (folder icon) arrows in the right panel to pick another image; *Uygula* (Apply) uses that one.
 - **Bilgi.html** is a one-page, Netflix-style page that opens in your browser:

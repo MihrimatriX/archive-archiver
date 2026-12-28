@@ -88,7 +88,7 @@ public partial class MainWindow : FluentWindow
                 })
                 .Where(Organizer.IsVideo)
                 .Select(f => new FileInfo(f))
-                .Where(f => !(f.Name.Contains("sample", StringComparison.OrdinalIgnoreCase) && f.Length < 300L << 20))
+                .Where(f => !Organizer.IsSample(f))
                 .OrderBy(f => f.FullName)
                 .Select(f => new MediaItem { SourcePath = f.FullName, Parsed = NameParser.Parse(f.FullName), Size = f.Length })
                 .ToList());
@@ -196,8 +196,11 @@ public partial class MainWindow : FluentWindow
     private static void Place(MediaItem it, string lib, bool collections, bool sure)
     {
         it.TargetPath = Organizer.Target(it, lib, collections);
-        it.Status = string.Equals(it.TargetPath, it.SourcePath, StringComparison.OrdinalIgnoreCase) ? Organized : sure ? Matched : Unsure;
+        it.Status = InPlace(it) ? Organized : sure ? Matched : Unsure;
     }
+
+    /// Already where it belongs: Uygula only redoes its folder's icon and pages.
+    private static bool InPlace(MediaItem it) => string.Equals(it.TargetPath, it.SourcePath, StringComparison.OrdinalIgnoreCase);
 
     // ---------- duplicates ----------
 
@@ -379,19 +382,25 @@ public partial class MainWindow : FluentWindow
         todo = todo.Where(i => i.TargetPath.StartsWith(lib, StringComparison.OrdinalIgnoreCase)).ToList();
         if (todo.Count == 0) { Say("Kütüphane yolu eşleştirmeden sonra değişmiş; önce yeniden Eşleştir."); UpdateUi(); return; }
 
-        var crossDrive = todo.Where(i => !FileMover.SameVolume(i.SourcePath, i.TargetPath)).Sum(i => i.Size);
+        var moving = todo.Where(i => !InPlace(i)).ToList();
+        var staying = todo.Count - moving.Count;
+        var crossDrive = moving.Where(i => !FileMover.SameVolume(i.SourcePath, i.TargetPath)).Sum(i => i.Size);
+        var free = crossDrive > 0 ? FileMover.FreeSpace(lib) : null;
+        var tight = free < crossDrive;   // false when free is unknown
         var copies = todo.Count(i => i.HasNote);
         var subtitles = settings.DownloadSubtitles && settings.OpenSubtitlesKey != "";
         var answer = await new MessageBox
         {
             Title = "Onay",
-            Content = $"{todo.Count} dosya ({Organizer.FormatSize(todo.Sum(i => i.Size))}) şu klasöre taşınacak:\n{lib}\n\n"
+            Content = (moving.Count > 0 ? $"{moving.Count} dosya ({Organizer.FormatSize(moving.Sum(i => i.Size))}) şu klasöre taşınacak:\n{lib}\n\n" : "Taşınacak dosya yok.\n\n")
+                      + (staying > 0 ? $"{staying} dosya zaten yerinde; yalnızca klasörlerinin ikonları ve sayfaları güncellenecek.\n\n" : "")
+                      + (tight ? $"⚠ Yer yetmeyebilir: kopyalama için {Organizer.FormatSize(crossDrive)} gerekiyor, hedefte {Organizer.FormatSize(free!.Value)} boş. Sığmayan dosyalar hata verir ve kaynakta kalır.\n\n" : "")
                       + (crossDrive > 0 ? $"{Organizer.FormatSize(crossDrive)} başka bir sürücüye kopyalanacak; kaynak, kopya {(settings.VerifyHash ? "SHA-256 ile " : "")}doğrulandıktan sonra silinir. İstersen yarıda durdurabilirsin.\n\n" : "")
                       + (copies > 0 ? $"⚠ {copies} dosyanın kütüphanede ya da bu taramada kopyası var.\n\n" : "")
                       + "Afişler indirilecek; klasör ikonları, Bilgi.html sayfaları ve DVD/Blu-ray kapakları oluşturulacak"
                       + (subtitles ? ", eksik altyazılar indirilecek" : "") + ".\n"
                       + "Hiçbir dosyanın üzerine yazılmaz; her taşıma _arsivci_kayit.txt dosyasına yazılır ve Geri al ile döndürülebilir.",
-            PrimaryButtonText = "Taşı",
+            PrimaryButtonText = moving.Count == 0 ? "Devam et" : tight ? "Yine de taşı" : "Taşı",
             CloseButtonText = "Vazgeç",
         }.ShowDialogAsync();
         if (answer != MessageBoxResult.Primary) return;
@@ -405,8 +414,10 @@ public partial class MainWindow : FluentWindow
             var collections = new Dictionary<string, Meta>(StringComparer.OrdinalIgnoreCase);
             var moved = new List<MediaItem>();
             int failed = 0;
-            var meter = new TransferMeter(todo.Sum(i => i.Size));
+            var meter = new TransferMeter(moving.Sum(i => i.Size));
             Step(0, 1000);
+            var subtitleFiles = await Task.Run(() => Organizer.SubtitlesOf(moving.Select(i => i.SourcePath)));
+            foreach (var it in moving) it.Subtitles = subtitleFiles[it.SourcePath];
 
             foreach (var it in todo)
             {
@@ -423,8 +434,9 @@ public partial class MainWindow : FluentWindow
                         if (pct != lastPct) it.Status = $"Taşınıyor… %{lastPct = pct}";
                         Transfer(meter);
                     });
-                    await Organizer.Move(it, log, settings.VerifyHash, progress, ct);
-                    meter.FileDone(it.Size);
+                    foreach (var left in await Organizer.Move(it, log, settings.VerifyHash, progress, ct))
+                        Log($"⚠ {it.FileName}: altyazı taşınamadı, kaynakta kaldı: {left}");
+                    if (!InPlace(it)) meter.FileDone(it.Size);
                     it.Status = Moved;
                     moved.Add(it);
                     var dir = Path.GetDirectoryName(it.TargetPath)!;
@@ -448,7 +460,7 @@ public partial class MainWindow : FluentWindow
                 catch (Exception ex)
                 {
                     it.Status = "Hata: " + ex.Message;
-                    meter.FileDone(it.Size);
+                    if (!InPlace(it)) meter.FileDone(it.Size);
                     failed++;
                 }
                 Log($"{it.FileName}  →  {(it.Status == Moved ? Path.GetDirectoryName(it.TargetPath) : it.Status)}", it.Status);
@@ -482,7 +494,7 @@ public partial class MainWindow : FluentWindow
             Organizer.RefreshShellIcons();
             WriteLibraryPage(lib);
             UpdateCopyNotes();
-            Say(stopped ? $"Durduruldu. {moved.Count} dosya taşındı; kalanlar yerinde, istersen yeniden Uygula."
+            Say(stopped ? $"Durduruldu. {moved.Count(i => !InPlace(i))} dosya taşındı; kalanlar yerinde, istersen yeniden Uygula."
                 : failed == 0 ? $"Bitti. {moved.Count} dosya düzenlendi." + (settings.LibraryPage ? " Kütüphane sayfası güncellendi." : "")
                 : $"Bitti, {failed} hata var; kırmızı olanlara ve günlüğe bak.");
         }, cancellable: true, writes: true);
@@ -1262,18 +1274,20 @@ public partial class MainWindow : FluentWindow
         var unsure = Count(i => i.Status == Unsure);
         var notFound = Count(i => i.Status == NotFound);
         var ready = Ready();
+        var toMove = ready.Where(i => !InPlace(i)).ToList();
         var moved = Count(i => i.Status == Moved);
         Step1Note.Text = items.Count == 0 ? "videoları bul" : $"{items.Count} video · {Organizer.FormatSize(items.Sum(i => i.Size))}";
         Step2Note.Text = matched + notFound == 0 ? "bilgileri getir"
             : $"{matched} eşleşti" + (unsure > 0 ? $" · {unsure} kontrol" : "") + (notFound > 0 ? $" · {notFound} yok" : "");
-        Step3Note.Text = ready.Count > 0 ? $"{ready.Count} dosya hazır · {Organizer.FormatSize(ready.Sum(i => i.Size))}"
+        Step3Note.Text = toMove.Count > 0 ? $"{toMove.Count} dosya hazır · {Organizer.FormatSize(toMove.Sum(i => i.Size))}"
+            : ready.Count > 0 ? $"{ready.Count} dosya zaten yerinde"
             : moved > 0 ? $"{moved} dosya taşındı" : "taşı ve süsle";
 
         (NextButton.Content, NextButton.Icon) = stage switch
         {
             Stage.Scan => ("Tara", new SymbolIcon(SymbolRegular.Search24)),
             Stage.Match => ($"Eşleştir ({items.Count(i => i.Meta is null && i.Status == Waiting)})", new SymbolIcon(SymbolRegular.CloudArrowDown24)),
-            Stage.Apply => ($"Uygula ({ready.Count})", new SymbolIcon(SymbolRegular.CheckmarkCircle24)),
+            Stage.Apply => (toMove.Count > 0 ? $"Uygula ({toMove.Count})" : "Uygula", new SymbolIcon(SymbolRegular.CheckmarkCircle24)),
             _ => ("Yeniden tara", new SymbolIcon(SymbolRegular.ArrowSync24)),
         };
 

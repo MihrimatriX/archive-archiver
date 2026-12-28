@@ -61,6 +61,8 @@ public class MediaItem : INotifyPropertyChanged
     /// What the file name says; the detail pane's "Film mi, dizi mi?" replaces it when the name was misread.
     public required ParsedName Parsed { get; set { Set(ref field, value); OnPropertyChanged(nameof(KindText)); OnPropertyChanged(nameof(Title)); } }
     public long Size { get; init; }
+    /// The subtitle files that go along, found by Uygula before the first file moves.
+    public List<string>? Subtitles { get; set; }
 
     public string FileName => Path.GetFileName(SourcePath);
     public string SizeText => Organizer.FormatSize(Size);

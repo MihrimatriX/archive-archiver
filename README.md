@@ -61,9 +61,10 @@ Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`
   - Her taşıma `_arsivci_kayit.txt` dosyasına kaydedilir.
   - Farklı sürücüye taşırken önce `.arsivci-part` uzantılı bir kopya yazar, boyutunu (istersen SHA-256 özetini) kaynakla karşılaştırır, ancak ondan sonra kaynağı siler. İşlem yarıda kalırsa ya da *Durdur*'a basarsan yarım kopya silinir, kaynak yerinde durur.
   - Büyük taşımalarda durum çubuğu ilerlemeyi, hızı ve kalan süreyi gösterir.
+  - Hedef sürücüde yer yetmeyecekse *Uygula* onayında söyler.
   - Taşıma sürerken pencereyi kapatırsan önce sorar; durdurursan yarım kopyayı temizleyip öyle kapanır.
 - **Kopyaları yakalar.** Aynı film (ya da dizide aynı bölüm) kütüphanede zaten varsa veya bu taramada birden fazla dosya varsa kart **Kopya** ile işaretlenir; sağ panel iki dosyanın çözünürlük, HDR, ses ve boyut bilgisini yan yana gösterir. İstemediğinin işaretini kaldırman yeter.
-- **Dosya adlarına dokunmaz.** Uygulama yalnızca klasörü belirler. Videoyla aynı adı taşıyan altyazılar (`.srt`, `.ass`, `.sub/.idx`, `.vtt`…) videoyla birlikte taşınır.
+- **Dosya adlarına dokunmaz.** Uygulama yalnızca klasörü belirler. Videoyla aynı adı taşıyan altyazılar (`.srt`, `.ass`, `.sub/.idx`, `.vtt`…) videoyla birlikte taşınır; yanındaki `Subs` ya da `Altyazı` klasöründekiler de, hangi videoya ait oldukları belliyse.
 - **Okunur klasör adları.** Orijinal ad Latin alfabesindeyse klasör onu kullanır (`Le Fabuleux Destin d'Amélie Poulain`). Değilse İngilizce adı kullanır, böylece Korece ya da Hintçe bir başlık da okunabilir kalır.
 - **3D görünümlü, afişli klasör ikonu.** Klasörün ön kapağı izleyiciye doğru açılmış durur: içinden kâğıtlar görünür, üstten ışık alır, kalınlığı ve yere düşen gölgesi vardır. Ön kapakta filmin geniş görseli var. Logo sağa yaslı durur ve klasörün üst kenarından dışarı taşar; logo yoksa filmin adı yazılır. Dizi sezonlarında bir de `S01` rozeti bulunur. Resmi beğenmezsen dosyayı seç, sağ paneldeki **Klasör ikonu** oklarıyla başka bir görsel seç; *Uygula* onu kullanır.
 - **Bilgi.html**, tarayıcıda açılan Netflix tarzı tek sayfadır:

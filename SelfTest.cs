@@ -41,6 +41,7 @@ public static class SelfTest
         SettingsTest();
         await UndoGuardTest();
         await UndoRetryTest();
+        await SubtitleFilesTest();
         await MoverTest();
         UiSmokeTest();
         if (sampleVideo is null) return;
@@ -189,6 +190,11 @@ public static class SelfTest
         "Breaking.Bad.S02E05.720p.mkv",                             // other season -> Season 02 next to Season 01
         "Yeşil.Yol.1999.mkv",                                       // Turkish title (The Green Mile), ş in the name
         "Kurtlar Vadisi Irak 2006.avi",                             // Turkish film, dotless ı
+        "Dune.mkv",                                                 // its name starts the next one's: that subtitle isn't its own
+        "Dune.Part.Two.2024.mkv",
+        "Dune.Part.Two.2024.tr.srt",
+        @"Arrival.2016.1080p\Arrival.2016.1080p.mkv",               // subtitles in a Subs folder go along
+        @"Arrival.2016.1080p\Subs\2_English.srt",
         "Leyla ile Mecnun 1.Sezon 3.Bölüm.mp4",                      // Turkish episode name -> Season 01
         "Kurtlar Vadisi 12. Bölüm.mp4",                              // no season in the name -> season 1, Kontrol et
     ];
@@ -342,6 +348,83 @@ public static class SelfTest
             Check(Organizer.LastRun(log) is { Retry: false, Moves: [var before] } && before.To == New("once.mkv"), "geri alma bir önceki çalıştırmaya geçmedi");
             Organizer.Forget(log, Organizer.LastRun(log)!.Value.Id);
             Check(Organizer.LastRun(log) is null && File.Exists(New("once.mkv")), "bırakılan çalıştırma hâlâ geri alınmak isteniyor");
+        }
+        finally { Wipe(root); }
+    }
+
+    /// Which subtitles go with which video, where they end up, and that Geri al brings them back.
+    private static async Task SubtitleFilesTest()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-altyazi-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        try
+        {
+            var lib = Path.Combine(root, "arsiv");
+            var log = Path.Combine(root, "log.txt");
+            string Make(string rel)
+            {
+                var p = Path.Combine(root, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+                File.WriteAllText(p, "x");
+                return p;
+            }
+            string Names(string video) => string.Join("|", Organizer.SubtitlesOf(video).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+            MediaItem Item(string video, string title, int year)
+            {
+                var parsed = NameParser.Parse(video);
+                var it = new MediaItem { SourcePath = video, Parsed = parsed, Meta = new Meta { Kind = parsed.IsEpisode ? MediaKind.Series : MediaKind.Movie, Title = title, OriginalTitle = title, Year = year } };
+                it.TargetPath = Organizer.Target(it, lib);
+                return it;
+            }
+
+            // one film's name is the start of another's
+            var dune = Make(@"karisik\Dune.mkv");
+            var two = Make(@"karisik\Dune.Part.Two.mkv");
+            foreach (var s in new[] { "Dune.tr.srt", "Dune.srt", "Dune.Part.Two.tr.srt", "Baska.srt" }) Make(@"karisik\" + s);
+            Make(@"karisik\Subs\English.srt");   // two films: nobody knows whose
+            Check(Names(dune) == "Dune.srt|Dune.tr.srt" && Names(two) == "Dune.Part.Two.tr.srt", $"altyazı yanlış filme gitti: {Names(dune)} / {Names(two)}");
+
+            // a film in its own folder with a Subs folder; the sample beside it doesn't count as a second film
+            var film = Make(@"Arrival.2016\Arrival.2016.mkv");
+            Make(@"Arrival.2016\arrival-sample.mkv");
+            Make(@"Arrival.2016\Subs\2_English.srt");
+            Make(@"Arrival.2016\Subs\3_Turkish.srt");
+            var it = Item(film, "Arrival", 2016);
+            Organizer.StartRun(log);
+            Check((await Organizer.Move(it, log)).Count == 0, "altyazı taşınamadı");
+            var dir = Path.GetDirectoryName(it.TargetPath)!;
+            Check(File.Exists(Path.Combine(dir, "Subs", "2_English.srt")) && File.Exists(Path.Combine(dir, "Subs", "3_Turkish.srt")), "Subs klasörü filmle gitmedi");
+            Check(Organizer.SubtitleLanguages(it.TargetPath, ["tr", "en", "de"]).SetEquals(["tr", "en"]), "Subs klasöründeki diller tanınmadı");
+            var run = Organizer.LastRun(log)!.Value;
+            var undo = await Organizer.Undo(log, lib, run.Id, run.Moves, run.Created);
+            Check(undo is { Failed.Count: 0, Skipped.Count: 0 } && File.Exists(Path.Combine(root, @"Arrival.2016\Subs\3_Turkish.srt")) && !Directory.Exists(dir), "Subs klasörü geri gelmedi");
+
+            // a season pack, and single episodes that would all bring a Subs\English.srt into one season folder
+            var e1 = Make(@"dizi\Show.S01E01.mkv");
+            var e2 = Make(@"dizi\Show.S01E02.mkv");
+            Make(@"dizi\Subs\Show.S01E01\2_English.srt");
+            Make(@"dizi\Subs\Show.S01E02.tr.srt");
+            Check(Names(e1) == "2_English.srt" && Names(e2) == "Show.S01E02.tr.srt", $"bölüm altyazıları karıştı: {Names(e1)} / {Names(e2)}");
+            foreach (var n in new[] { "Tek.S01E03", "Tek.S01E04" })
+            {
+                var video = Make($@"{n}\{n}.mkv");
+                Make($@"{n}\Subs\English.srt");
+                var ep = Item(video, "Tek", 2020);
+                await Organizer.Move(ep, log);
+                Check(File.Exists(Path.Combine(Path.GetDirectoryName(ep.TargetPath)!, "Subs", n, "English.srt")), "bölümün Subs altyazısı kendi klasörüne gitmedi: " + n);
+            }
+
+            // a move that fails leaves no empty folder behind
+            var held = Item(dune, "Dune", 2021);
+            var threw = false;
+            using (new FileStream(dune, FileMode.Open, FileAccess.Read, FileShare.Read))
+                try { await Organizer.Move(held, log); } catch (IOException) { threw = true; }
+            Check(threw && File.Exists(dune) && !Directory.Exists(Path.GetDirectoryName(held.TargetPath)), "taşınamayan film boş klasör bıraktı");
+
+            // the copy warning knows the season from the folder when the file name doesn't say it
+            Make(@"arsiv\Gibi (2021)\Season 02\4. Bölüm.mp4");
+            Check(Library.Existing(Path.Combine(lib, @"Gibi (2021)\Season 02\Gibi.S02E04.mkv"), 2, 4).Count == 1
+                  && Library.Existing(Path.Combine(lib, @"Gibi (2021)\Season 02\Gibi.S02E05.mkv"), 2, 5).Count == 0, "kütüphanedeki kopya bulunamadı");
+            Check(FileMover.FreeSpace(Path.Combine(root, "henuz", "yok")) > 0, "boş yer okunamadı");
         }
         finally { Wipe(root); }
     }

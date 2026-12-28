@@ -125,7 +125,7 @@ public static class Library
         var name = Path.GetFileName(targetPath);
         return Directory.EnumerateFiles(dir).Where(Organizer.IsVideo)
             .Where(f => !string.Equals(Path.GetFileName(f), name, StringComparison.OrdinalIgnoreCase))
-            .Where(f => episode is null || NameParser.ParseName(Path.GetFileNameWithoutExtension(f)) is var p
+            .Where(f => episode is null || NameParser.Parse(f) is var p   // with its folder: "Season 02\4. Bölüm.mp4"
                         && p.Season == season && p.Episode == episode)
             .ToList();
     }

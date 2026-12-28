@@ -60,38 +60,129 @@ public static class Organizer
             : Path.Combine(folder, $"Season {it.Parsed.Season:00}", file);
     }
 
+    // ---------- a video's subtitles ----------
+
+    /// Folders releases keep their subtitles in, beside the video.
+    private static readonly HashSet<string> SubFolders = new(StringComparer.OrdinalIgnoreCase)
+        { "Subs", "Sub", "Subtitles", "Subtitle", "Altyazı", "Altyazılar", "Altyazi", "Altyazilar" };
+
+    /// The short preview clip of a release: Tara skips it.
+    public static bool IsSample(FileInfo f) => f.Name.Contains("sample", StringComparison.OrdinalIgnoreCase) && f.Length < 300L << 20;
+
+    /// "Film", "Film.tr" and "Film.2" are named after "Film"; "Film2" isn't.
+    private static bool Named(string name, string stem) =>
+        name.Equals(stem, StringComparison.OrdinalIgnoreCase) || name.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase);
+
+    /// One folder's videos (names without extension), the subtitles beside them, and those in its Subs folders; Name is what
+    /// ties such a file to a video: "Subs\Film.tr.srt" -> "Film.tr", "Subs\Show.S01E01\2_English.srt" -> "Show.S01E01".
+    private sealed record Nearby(List<string> Videos, List<string> Beside, List<(string Name, string File)> Boxed);
+
+    private static Nearby LookAround(string dir)
+    {
+        var near = new Nearby([], [], []);
+        try
+        {
+            foreach (var f in new DirectoryInfo(dir).EnumerateFiles())
+                if (IsSubtitle(f.Name)) near.Beside.Add(f.FullName);
+                else if (IsVideo(f.Name) && !IsSample(f)) near.Videos.Add(Path.GetFileNameWithoutExtension(f.Name));
+            foreach (var box in Directory.EnumerateDirectories(dir).Where(d => SubFolders.Contains(Path.GetFileName(d))))
+                foreach (var f in Directory.EnumerateFiles(box, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Where(IsSubtitle))
+                {
+                    var parts = Path.GetRelativePath(box, f).Split('\\');
+                    near.Boxed.Add((parts.Length == 1 ? Path.GetFileNameWithoutExtension(f) : parts[0], f));
+                }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // gone or closed to us: moving the video will say so
+        return near;
+    }
+
+    public static List<string> SubtitlesOf(string video) => SubtitlesOf([video])[video];
+
+    /// The subtitle files that belong to each video: the ones named after it, beside it or in a Subs folder, and everything
+    /// in that folder when it is the only video there ("Subs\2_English.srt"). "Dune.Part.Two.tr.srt" is not Dune.mkv's while
+    /// Dune.Part.Two.mkv is there: the longest video name that fits wins. Ask for a batch before moving any of it: later on
+    /// the last video left in a folder would look like the only one.
+    public static Dictionary<string, List<string>> SubtitlesOf(IEnumerable<string> videos)
+    {
+        var folders = new Dictionary<string, Nearby>(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var video in videos)
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(video))!;
+            if (!folders.TryGetValue(dir, out var near)) folders[dir] = near = LookAround(dir);
+            var stem = Path.GetFileNameWithoutExtension(video);
+            var longer = near.Videos.Where(v => v.Length > stem.Length && Named(v, stem)).ToList();
+            var alone = near.Videos.All(v => v.Equals(stem, StringComparison.OrdinalIgnoreCase));
+            bool Mine(string name) => Named(name, stem) && !longer.Any(l => Named(name, l));
+            result[video] =
+            [
+                .. near.Beside.Where(f => Mine(Path.GetFileNameWithoutExtension(f))),
+                // alone, but the name is another episode's: left over from a file that isn't here
+                .. near.Boxed.Where(b => Mine(b.Name) || (alone && !NameParser.ParseName(b.Name).IsEpisode)).Select(b => b.File),
+            ];
+        }
+        return result;
+    }
+
+    /// Where a subtitle goes under the video's new folder. Names stay as they are, the Subs folder's too. Episodes share a
+    /// season folder, so what doesn't carry its episode's name gets a folder that does, the way season packs do it.
+    private static string SubtitlePlace(string sourceDir, string subtitle, string stem, bool episode)
+    {
+        var parts = Path.GetRelativePath(sourceDir, subtitle).Split('\\').ToList();
+        if (episode && parts.Count > 1 && !Named(parts.Count == 2 ? Path.GetFileNameWithoutExtension(parts[1]) : parts[1], stem)) parts.Insert(1, stem);
+        return Path.Combine([.. parts]);
+    }
+
     // ---------- move ----------
 
-    /// Moves the video and its same-named subtitles. Never overwrites: an existing target is an error.
+    /// Moves the video and its subtitles. Never overwrites: an existing target is an error.
     /// Across drives the copy is checked before the source goes (see FileMover); progress gets the video's bytes so far.
-    /// Cancelling stops before or during the video: what is half-copied is removed, the source stays.
-    public static async Task Move(MediaItem it, string logFile, bool verifyHash = false,
+    /// Cancelling stops before or during the video: what is half-copied is removed, the source stays, and so does no empty
+    /// folder at the target. Returns the subtitles that couldn't follow, with the reason; the video has moved all the same.
+    public static async Task<List<string>> Move(MediaItem it, string logFile, bool verifyHash = false,
                                   IProgress<long>? progress = null, CancellationToken ct = default)
     {
         var src = it.SourcePath;
         var dst = it.TargetPath;
-        if (string.Equals(Path.GetFullPath(src), Path.GetFullPath(dst), StringComparison.OrdinalIgnoreCase)) return;
+        if (string.Equals(Path.GetFullPath(src), Path.GetFullPath(dst), StringComparison.OrdinalIgnoreCase)) return [];
         if (File.Exists(dst)) throw new IOException("Hedefte aynı isimde dosya var");
 
+        var srcDir = Path.GetDirectoryName(Path.GetFullPath(src))!;
         var dstDir = Path.GetDirectoryName(dst)!;
-        Directory.CreateDirectory(dstDir);
+        var subtitles = it.Subtitles ?? SubtitlesOf(src);   // looked up before the video leaves its folder
 
-        var moves = new List<(string From, string To)> { (src, dst) };
-        // subtitles named after the video ("Deadpool.2016.tr.srt") travel with it, names unchanged
-        foreach (var sub in Directory.EnumerateFiles(Path.GetDirectoryName(src)!, Path.GetFileNameWithoutExtension(src) + ".*"))
+        var added = new List<string>();
+        async Task One(string from, string to, IProgress<long>? report, CancellationToken token)
         {
-            var to = Path.Combine(dstDir, Path.GetFileName(sub));
-            if (SubExt.Contains(Path.GetExtension(sub)) && !File.Exists(to)) moves.Add((sub, to));
-        }
-
-        for (var i = 0; i < moves.Count; i++)
-        {
-            var (from, to) = moves[i];
-            // the video first and with progress; its subtitles are small and follow without a cancel check,
-            // so a video never arrives without them
-            await FileMover.Move(from, to, verifyHash, i == 0 ? progress : null, i == 0 ? ct : CancellationToken.None);
+            for (var d = Path.GetDirectoryName(to); d is not null && !Directory.Exists(d); d = Path.GetDirectoryName(d)) added.Add(d);
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            await FileMover.Move(from, to, verifyHash, report, token);
             File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm}\t{from}\t{to}{Environment.NewLine}");
         }
+        void DropEmpty()
+        {
+            foreach (var d in added.OrderByDescending(d => d.Length))
+                try { Directory.Delete(d); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // not empty: something did arrive
+        }
+
+        try { await One(src, dst, progress, ct); }
+        catch
+        {
+            DropEmpty();
+            throw;
+        }
+        // small files: they follow without a cancel check, so a video never arrives without them
+        var left = new List<string>();
+        foreach (var sub in subtitles)
+        {
+            var to = Path.Combine(dstDir, SubtitlePlace(srcDir, sub, Path.GetFileNameWithoutExtension(src), it.Kind == MediaKind.Series));
+            if (!File.Exists(sub) || File.Exists(to)) continue;
+            try { await One(sub, to, null, CancellationToken.None); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{Path.GetFileName(sub)} ({e.Message})"); }
+        }
+        if (left.Count > 0) DropEmpty();
+        return left;
     }
 
     /// A file Arşivci created rather than moved (a downloaded subtitle): logged so Geri al deletes it again.
@@ -612,14 +703,13 @@ public static class Organizer
         if (mi.Subtitles.Count > 0)
             t.Rows.Add(("Altyazı", string.Join(", ", mi.Subtitles.Select(s => $"{Lang(s.Language)} {s.Format}{(s.Forced ? " (zorunlu)" : "")}"))));
 
-        var external = Directory.EnumerateFiles(Path.GetDirectoryName(file)!, Path.GetFileNameWithoutExtension(file) + ".*")
-            .Where(f => SubExt.Contains(Path.GetExtension(f))).Select(Path.GetFileName).ToList();
+        var external = SubtitlesOf(file).Select(f => Path.GetRelativePath(Path.GetDirectoryName(Path.GetFullPath(file))!, f)).ToList();
         if (external.Count > 0) t.Rows.Add(("Harici altyazı", string.Join(", ", external)));
         return t;
     }
 
-    /// Which of the wanted languages ("tr", "en") the video already has subtitles in: a file next to it tagged with
-    /// the language ("Film.tr.srt", "Film.turkish.srt") or a subtitle stream inside it. An untagged "Film.srt" counts
+    /// Which of the wanted languages ("tr", "en") the video already has subtitles in: a file of its own tagged with the
+    /// language ("Film.tr.srt", "Subs\2_Turkish.srt") or a subtitle stream inside it. An untagged "Film.srt" counts
     /// as every language: it is the user's own and nothing should be fetched over it.
     public static HashSet<string> SubtitleLanguages(string video, IEnumerable<string> wanted)
     {
@@ -644,10 +734,13 @@ public static class Organizer
         }
 
         var stem = Path.GetFileNameWithoutExtension(video);
-        foreach (var sub in Directory.EnumerateFiles(Path.GetDirectoryName(video)!, stem + ".*").Where(f => SubExt.Contains(Path.GetExtension(f))))
+        foreach (var sub in SubtitlesOf(video))
         {
-            var tags = Path.GetFileNameWithoutExtension(sub)[stem.Length..].Split('.', StringSplitOptions.RemoveEmptyEntries);
-            if (tags.Length == 0) return names.Keys.ToHashSet();
+            var name = Path.GetFileNameWithoutExtension(sub);
+            var own = Named(name, stem);
+            var tags = own ? name[stem.Length..].Split('.', StringSplitOptions.RemoveEmptyEntries)
+                           : name.Split(['.', '_', '-', ' ', '(', ')', '[', ']'], StringSplitOptions.RemoveEmptyEntries);
+            if (own && tags.Length == 0) return names.Keys.ToHashSet();
             foreach (var t in tags) Add(t);
         }
         try

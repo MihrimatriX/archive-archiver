@@ -13,6 +13,7 @@
     <Version>0.0.0-dev</Version>
     <Product>Arşivci</Product>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- A package (direct or transitive) with a known high or critical vulnerability stops the build, and so the release. -->
     <NuGetAuditMode>all</NuGetAuditMode>
     <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>

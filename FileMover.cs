@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
 namespace ArchiveArchiver;
@@ -73,6 +74,18 @@ public static class FileMover
     /// Whether a rename can do the move. Windows reports drive letters and UNC shares as roots.
     public static bool SameVolume(string a, string b) =>
         string.Equals(Path.GetPathRoot(Path.GetFullPath(a)), Path.GetPathRoot(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
+
+    /// Free bytes where path is or will be, on a drive letter or a network share; null when Windows can't tell.
+    public static long? FreeSpace(string path)
+    {
+        var dir = Path.GetFullPath(path);
+        while (dir is not null && !Directory.Exists(dir)) dir = Path.GetDirectoryName(dir);
+        return dir is not null && GetDiskFreeSpaceEx(dir.TrimEnd('\\') + '\\', out var available, out _, out _) ? (long)Math.Min(available, long.MaxValue) : null;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceEx(string directory, out ulong available, out ulong total, out ulong free);
 
     /// Streams source into dest; returns the source's SHA-256 when asked (computed from the same reads, no extra pass).
     private static async Task<byte[]?> Copy(string source, string dest, bool hash, IProgress<long>? progress, CancellationToken ct)
