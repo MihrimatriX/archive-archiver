@@ -20,6 +20,7 @@ public static class Organizer
         { ".srt", ".sub", ".idx", ".ass", ".ssa", ".vtt", ".smi" };
 
     public static bool IsVideo(string path) => VideoExt.Contains(Path.GetExtension(path));
+    public static bool IsSubtitle(string path) => SubExt.Contains(Path.GetExtension(path));
 
     // ---------- paths ----------
 
@@ -37,7 +38,9 @@ public static class Organizer
     {
         static bool Latin(string t) => t.Length > 0 && t.All(c => c < 0x0250);
         // "12वीं फेल" -> "12th Fail" rather than the Turkish "Bitmeyen Sınav"
-        return Safe(Latin(m.OriginalTitle) ? m.OriginalTitle : Latin(m.EnglishTitle) ? m.EnglishTitle : m.Title);
+        var name = Safe(Latin(m.OriginalTitle) ? m.OriginalTitle : Latin(m.EnglishTitle) ? m.EnglishTitle : m.Title);
+        // A title of nothing but "???" or "..." leaves no name, and an empty one would be the library folder itself.
+        return name.Length > 0 ? name : m.TmdbId is int id ? $"TMDb {id}" : "Adsız";
     }
 
     public static string FolderName(Meta m) => m.Year is null ? FolderTitle(m) : $"{FolderTitle(m)} ({m.Year})";
@@ -124,7 +127,9 @@ public static class Organizer
         return last.Id is null ? null : (last.Id, Enumerable.Reverse(last.Moves).ToList(), last.Created);
     }
 
-    /// Moves a run's files back. Never overwrites: a file whose old place is taken (or that is gone) stays put and is
+    /// Moves a run's files back. The log is a plain text file in a folder that may be shared or come from someone else, so
+    /// it is not trusted: only videos and subtitles inside this library are moved, only subtitles inside it are deleted.
+    /// Never overwrites: a file whose old place is taken (or that is gone) stays put and is
     /// returned as skipped. Folders under the library left without videos lose what Decorate made, then go if empty.
     public static async Task<List<string>> Undo(string logFile, string library, string id, List<(string From, string To)> moves,
                                                 IEnumerable<string>? created = null)
@@ -133,13 +138,18 @@ public static class Organizer
         var skipped = new List<string>();
         var lib = Path.GetFullPath(library).TrimEnd('\\');
         var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool Inside(string path) => Path.IsPathFullyQualified(path) && Path.GetFullPath(path).StartsWith(lib + '\\', StringComparison.OrdinalIgnoreCase);
+        static bool Media(string path) => IsVideo(path) || IsSubtitle(path);
         // what the run downloaded (subtitles) goes first, so its folder can empty out below
         foreach (var f in created ?? [])
+        {
+            if (!Inside(f) || !IsSubtitle(f)) { skipped.Add(f); continue; }
             try { if (File.Exists(f)) { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); } }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { skipped.Add(f); }
+        }
         foreach (var (from, to) in moves)
         {
-            if (!File.Exists(to) || File.Exists(from)) { skipped.Add(to); continue; }
+            if (!Inside(to) || !Media(to) || !Media(from) || !File.Exists(to) || File.Exists(from)) { skipped.Add(to); continue; }
             Directory.CreateDirectory(Path.GetDirectoryName(from)!);
             await FileMover.Move(to, from);
             File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm}\t{to}\t{from}{Environment.NewLine}");
@@ -563,9 +573,9 @@ public static class Organizer
             t.Rows.Add(("Video", $"{v.Format} {v.Width}x{v.Height}  {v.FrameRate:0.###} fps"
                                  + (v.Bitrate > 0 ? $"  {v.Bitrate / 1e6:0.0} Mbps" : "")
                                  + (v.BitDepth > 8 ? $"  {v.BitDepth}-bit" : "")
-                                 + (v.Hdr != Hdr.None ? $"  {v.Hdr}" : "")));
+                                 + (v.Hdr != Hdr.None ? $"  {HdrName(v.Hdr)}" : "")));
             t.Badges.Add(Resolution(v.Width, v.Height));
-            if (v.Hdr != Hdr.None) t.Badges.Add(v.Hdr == Hdr.DolbyVision ? "Dolby Vision" : v.Hdr.ToString());
+            if (v.Hdr != Hdr.None) t.Badges.Add(HdrName(v.Hdr));
         }
         var i = 1;
         foreach (var a in mi.AudioStreams)
@@ -632,6 +642,15 @@ public static class Organizer
     /// Either side reaching a class counts: scope films are short (1920×800), HDV is narrow (1440×1080).
     internal static string Resolution(int width, int height) =>
         width >= 3200 || height >= 1800 ? "4K" : width >= 1700 || height >= 1000 ? "1080p" : width >= 1200 || height >= 700 ? "720p" : "SD";
+
+    private static string HdrName(Hdr hdr) => hdr switch
+    {
+        Hdr.DolbyVision => "Dolby Vision",
+        Hdr.HDR10Plus => "HDR10+",
+        Hdr.HdrVivid => "HDR Vivid",
+        Hdr.SmpteSt209450 => "HDR",
+        _ => hdr.ToString(),
+    };
 
     private static string Lang(string l) => string.IsNullOrWhiteSpace(l) ? "?" : l;
 

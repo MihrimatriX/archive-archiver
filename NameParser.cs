@@ -18,7 +18,7 @@ public static partial class NameParser
     private static partial Regex YearRx();
 
     // Everything from the first release tag onwards is noise.
-    [GeneratedRegex(@"\b(2160p|1080p|1080i|720p|576p|480p|4k|uhd|hdr|bluray|blu-ray|brrip|bdrip|webrip|web-dl|webdl|hdrip|dvdrip|dvdscr|hdtv|x264|x265|h264|h265|hevc|avc|xvid|divx|aac|ac3|dts|ddp?5\.1|remux|proper|repack|extended|unrated|directors\.?cut|imax|tr[ ._-]?dublaj|dublaj|türkçe|turkce|altyaz[ıi]l?[ıi]?|multi|dual)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(2160p|1080p|1080i|720p|576p|480p|4k|uhd|hdr|bluray|blu-ray|brrip|bdrip|webrip|web-dl|webdl|hdrip|dvdrip|dvdscr|hdtv|x264|x265|h264|h265|hevc|avc|xvid|divx|aac|ac3|dts|ddp?5\.1|remux|proper|repack|extended|unrated|directors\.?cut|imax|tr[ ._-]?dublaj|dublaj|türkçe|turkce|altyaz[ıi]l?[ıi]?|multi|dual)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]   // else "HDRIP" is missed when built on a Turkish Windows
     private static partial Regex TagRx();
 
     [GeneratedRegex(@"\[[^\]]*\]|\{[^}]*\}")]

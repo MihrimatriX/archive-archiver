@@ -29,6 +29,13 @@ public static class SelfTest
               && Settings.Unprotect("abc123") == "abc123" && Settings.Unprotect("dpapi:AAAA") == "" && Settings.Protect("") == "", "DPAPI anahtar saklama");
         Check(Library.Score(["IMDb 8.6/10", "TMDb 8.5/10"]) == 8.6 && Library.Score(["Rotten Tomatoes 79%"]) == 7.9 && Library.Score([]) is null, "kütüphane puanı");
         Check(SubtitleService.ImdbNumber("tt0110912") == "110912" && string.Join(",", SubtitleService.ParseLanguages("tr, EN ,tr")) == "tr,en", "altyazı parametreleri");
+        // what an API answer may not decide: the kind of file written to disk, and where an image is loaded from
+        Check(SubtitleService.Extension("Film.eng.ASS") == ".ass" && SubtitleService.Extension("Film.hta") == ".srt" && SubtitleService.Extension("Film.srt.exe") == ".srt"
+              && SubtitleService.Extension(null) == ".srt", "indirilen altyazının uzantısı");
+        Check(MetadataService.Web("http://assets.fanart.tv/a.jpg") == "https://assets.fanart.tv/a.jpg" && MetadataService.Web("https://x.org/a.jpg") == "https://x.org/a.jpg"
+              && MetadataService.Web(@"\\sunucu\pay\a.jpg") is null && MetadataService.Web("file:///C:/a.jpg") is null && MetadataService.Web("N/A") is null, "resim adresi süzgeci");
+        Check(Organizer.FolderName(new Meta { Title = "???", OriginalTitle = "...", TmdbId = 7 }) == "TMDb 7", "adı boş kalan klasör");
+        await UndoGuardTest();
         await MoverTest();
         UiSmokeTest();
         if (sampleVideo is null) return;
@@ -232,6 +239,23 @@ public static class SelfTest
             try { await FileMover.Move(src, dst); } catch (IOException) { threw = true; }
             Check(threw && File.Exists(src) && new FileInfo(dst).Length == data.Length, "kopyalarken üzerine yazdı");
 
+            // a read-only source (copied off a disc) moves too, past the half-copy an earlier crash left behind
+            var ro = Path.Combine(root, "r.mkv");
+            var roDst = Path.Combine(root, "hedef", "r.mkv");
+            File.WriteAllBytes(ro, [1, 2, 3]);
+            File.SetAttributes(ro, FileAttributes.ReadOnly);
+            File.WriteAllBytes(roDst + FileMover.PartSuffix, [9]);
+            await FileMover.Move(ro, roDst);
+            Check(!File.Exists(ro) && File.ReadAllBytes(roDst).AsSpan().SequenceEqual(new byte[] { 1, 2, 3 }) && !File.Exists(roDst + FileMover.PartSuffix), "salt okunur kaynak taşınamadı");
+
+            // a source that can't be deleted (open in a player): one file stays, not two
+            var held = Path.Combine(root, "h.mkv");
+            File.WriteAllBytes(held, [1, 2, 3]);
+            threw = false;
+            using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.Read))
+                try { await FileMover.Move(held, Path.Combine(root, "hedef", "h.mkv")); } catch (IOException) { threw = true; }
+            Check(threw && File.Exists(held) && !File.Exists(Path.Combine(root, "hedef", "h.mkv")), "silinemeyen kaynak iki kopya bıraktı");
+
             var big = Path.Combine(root, "b.mkv");
             File.WriteAllBytes(big, new byte[96 << 20]);
             var cts = new CancellationTokenSource();
@@ -250,6 +274,28 @@ public static class SelfTest
             FileMover.AlwaysCopy = false;
             Wipe(root);
         }
+    }
+
+    /// A log written by someone else must not make Geri al delete or move anything but this library's videos and subtitles.
+    private static async Task UndoGuardTest()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-geri-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        try
+        {
+            var lib = Directory.CreateDirectory(Path.Combine(root, "arsiv")).FullName;
+            string Make(string rel) { var p = Path.Combine(root, rel); File.WriteAllText(p, "x"); return p; }
+            var outside = Make("disarida.srt");          // a subtitle, but not in the library
+            var notes = Make(@"arsiv\notlar.txt");       // in the library, but not a subtitle
+            var video = Make("ozel.mp4");                // a video, but not in the library
+            var tool = Make(@"arsiv\arac.exe");          // in the library, but not a video
+            var mine = Make(@"arsiv\Film.tr.srt");
+            var skipped = await Organizer.Undo(Path.Combine(root, "log.txt"), lib, "x",
+                [(Path.Combine(root, "calinan.mp4"), video), (Path.Combine(root, "calisan.exe"), tool), (Path.Combine(root, "b.mp4"), Path.Combine(lib, "..", "ozel.mp4"))],
+                [outside, notes, mine]);
+            Check(skipped.Count == 5 && File.Exists(outside) && File.Exists(notes) && File.Exists(video) && File.Exists(tool) && !File.Exists(mine),
+                  "geri alma kütüphane dışına dokundu: " + string.Join(", ", skipped));
+        }
+        finally { Wipe(root); }
     }
 
     private sealed class Sync(Action<long> report) : IProgress<long>

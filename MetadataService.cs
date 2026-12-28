@@ -14,7 +14,7 @@ public class MetadataService(Settings s)
     /// Problems with the optional providers (OMDb, Fanart.tv): reported once, never fail a match.
     public System.Collections.Concurrent.ConcurrentDictionary<string, string> Warnings { get; } = new();
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = 64 << 20 };
     private const string Img = "https://image.tmdb.org/t/p/";
 
     static MetadataService() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("ArchiveArchiver/1.0");
@@ -74,7 +74,7 @@ public class MetadataService(Settings s)
 
         return results.EnumerateArray().Select(x => new Candidate(
             kind, Str(x, "Title"), Str(x, "Title"), YearOf(Str(x, "Year")), null, Str(x, "imdbID"),
-            0, NA(Str(x, "Poster")), "")).ToList();
+            0, Web(Str(x, "Poster")), "")).ToList();
     }
 
     // ---------- details ----------
@@ -124,7 +124,7 @@ public class MetadataService(Settings s)
                 var o = await svc.Omdb("&i=tt1375666") ?? throw new InvalidOperationException(none);
                 return $"{Str(o, "Title")} ({Str(o, "Year")}), IMDb {Str(o, "imdbRating")}, {Str(o, "Metascore")} Metascore";
             default:
-                var f = await Get($"https://webservice.fanart.tv/v3/movies/27205?api_key={key}") ?? throw new InvalidOperationException(none);
+                var f = await Get($"https://webservice.fanart.tv/v3/movies/27205?api_key={Uri.EscapeDataString(key)}") ?? throw new InvalidOperationException(none);
                 int Count(string kind) => f.TryGetProperty(kind, out var a) ? a.GetArrayLength() : 0;
                 return $"Inception için {Count("movieposter")} afiş, {Count("hdmovielogo")} logo, {Count("moviedisc")} disk görseli";
         }
@@ -206,7 +206,7 @@ public class MetadataService(Settings s)
 
     private async Task FillOmdb(Meta m)
     {
-        if (await Omdb($"&i={m.ImdbId}&plot=full") is not { } x) return;
+        if (await Omdb($"&i={Uri.EscapeDataString(m.ImdbId!)}&plot=full") is not { } x) return;
 
         lock (m)
         {
@@ -220,7 +220,7 @@ public class MetadataService(Settings s)
             if (m.Directors.Count == 0) m.Directors = Split(Str(x, "Director"));
             if (m.Cast.Count == 0) m.Cast = Split(Str(x, "Actors"));
             if (m.Runtime is null && int.TryParse(Str(x, "Runtime").Split(' ')[0], out var rt)) m.Runtime = rt;
-            if (NA(Str(x, "Poster")) is { } p) m.Posters.Add(p.Replace("_SX300", "_SX1000"));
+            if (Web(Str(x, "Poster")) is { } p) m.Posters.Add(p.Replace("_SX300", "_SX1000"));
         }
     }
 
@@ -229,7 +229,7 @@ public class MetadataService(Settings s)
         var tv = m.Kind == MediaKind.Series;
         string? key = tv ? m.TvdbId?.ToString() : m.TmdbId?.ToString() ?? m.ImdbId;
         if (key is null) return;
-        if (await Get($"https://webservice.fanart.tv/v3/{(tv ? "tv" : "movies")}/{key}?api_key={s.FanartKey}") is not { } x) return;
+        if (await Get($"https://webservice.fanart.tv/v3/{(tv ? "tv" : "movies")}/{Uri.EscapeDataString(key)}?api_key={Uri.EscapeDataString(s.FanartKey)}") is not { } x) return;
 
         lock (m)
         {
@@ -241,7 +241,7 @@ public class MetadataService(Settings s)
             if (!tv) m.Discs.AddRange(Fanart(x, "moviedisc"));
             if (tv && x.TryGetProperty("seasonposter", out var sp))
                 foreach (var p in sp.EnumerateArray())
-                    if (int.TryParse(Str(p, "season"), out var n)) Add(m.SeasonPosters, n, Str(p, "url"));
+                    if (int.TryParse(Str(p, "season"), out var n) && Web(Str(p, "url")) is { } u) Add(m.SeasonPosters, n, u);
         }
     }
 
@@ -260,7 +260,7 @@ public class MetadataService(Settings s)
     {
         foreach (var url in urls)
         {
-            var cached = Path.Combine(Cache, Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(url))));
+            var cached = Path.Combine(Cache, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url))));
             if (File.Exists(cached)) return await File.ReadAllBytesAsync(cached);
             try
             {
@@ -306,15 +306,17 @@ public class MetadataService(Settings s)
     {
         var bearer = s.TmdbKey.StartsWith("eyJ");   // v4 read token vs v3 api key
         var url = $"https://api.themoviedb.org/3/{path}?language={lang ?? s.Language}{query}"
-                  + (bearer ? "" : "&api_key=" + s.TmdbKey);
+                  + (bearer ? "" : "&api_key=" + Uri.EscapeDataString(s.TmdbKey));
         return Get(url, bearer ? s.TmdbKey : null);
     }
 
     private async Task<JsonElement?> Omdb(string query)
     {
-        var r = await Get($"https://www.omdbapi.com/?apikey={s.OmdbKey}{query}");
+        var r = await Get($"https://www.omdbapi.com/?apikey={Uri.EscapeDataString(s.OmdbKey)}{query}");
         return r is { } x && Str(x, "Response") == "True" ? x : null;
     }
+
+    private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(30);
 
     private static async Task<JsonElement?> Get(string url, string? bearer = null)
     {
@@ -326,7 +328,8 @@ public class MetadataService(Settings s)
 
             if (res.StatusCode == HttpStatusCode.TooManyRequests && attempt < 4)
             {
-                await Task.Delay(res.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(2 << attempt));
+                var wait = res.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(2 << attempt);
+                await Task.Delay(wait < MaxWait ? wait : MaxWait);   // a server asking for an hour must not freeze the window that long
                 continue;
             }
             if (res.StatusCode == HttpStatusCode.Unauthorized)
@@ -341,6 +344,15 @@ public class MetadataService(Settings s)
     }
 
     // ---------- json helpers ----------
+
+    /// An address out of an API answer, https only (old http links are upgraded); null for anything else, "N/A" included.
+    /// The window's Image bindings open whatever they are given, and a "\\server\share" path there would make Windows
+    /// send this user's credentials to that server.
+    internal static string? Web(string? url)
+    {
+        if (url is not null && url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) url = "https://" + url[7..];
+        return Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps ? url : null;
+    }
 
     private static string Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
@@ -373,7 +385,7 @@ public class MetadataService(Settings s)
             ? arr.EnumerateArray()
                 .OrderBy(i => LangRank(Str(i, "lang") is "00" or "" ? null : Str(i, "lang"), s.Language[..2]))
                 .ThenByDescending(i => int.TryParse(Str(i, "likes"), out var n) ? n : 0)
-                .Select(i => Str(i, "url"))
+                .Select(i => Web(Str(i, "url"))).OfType<string>()
             : [];
 
     private static int LangRank(string? lang, string? preferred) =>

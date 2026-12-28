@@ -16,7 +16,7 @@ public static class FileMover
 
     /// Same volume: an instant rename. Different volumes: copy to "target.arsivci-part", flush, compare length
     /// (and SHA-256 when verifyHash), rename the part to the target, then delete the source.
-    /// Any failure or cancellation deletes the part and leaves the source untouched. Never overwrites the target.
+    /// Any failure or cancellation deletes the copy and leaves the source in place. Never overwrites the target.
     /// progress gets the bytes of this file written so far.
     public static async Task Move(string source, string target, bool verifyHash = false,
                                   IProgress<long>? progress = null, CancellationToken ct = default)
@@ -32,6 +32,7 @@ public static class FileMover
         }
 
         var part = target + PartSuffix;
+        TryDelete(part);   // left by a crash or power cut mid-copy: never complete, and CreateNew would trip over it
         try
         {
             var hash = await Copy(source, part, verifyHash, progress, ct);
@@ -54,7 +55,19 @@ public static class FileMover
             TryDelete(part);
             throw;
         }
-        File.Delete(source);   // only now: the target is complete and checked
+        try
+        {
+            var attributes = File.GetAttributes(source);   // files copied off a disc are read-only, and Delete refuses those
+            if (attributes.HasFlag(FileAttributes.ReadOnly)) File.SetAttributes(source, attributes & ~FileAttributes.ReadOnly);
+            File.Delete(source);   // only now: the target is complete and checked
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The source won't go (open in a player, no permission). Take the copy back rather than leave two files and
+            // no log line, but only while the source is certainly still there.
+            if (File.Exists(source)) TryDelete(target);
+            throw;
+        }
     }
 
     /// Whether a rename can do the move. Windows reports drive letters and UNC shares as roots.

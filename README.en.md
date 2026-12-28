@@ -134,7 +134,7 @@ Burn the folder's **contents**, not the folder itself, to the root of the disc.
 ## Notes
 
 - **Folders show as "read-only".** Windows only shows a custom folder icon when this flag is set. The files inside are not affected.
-- **Log file:** each line of `_arsivci_kayit.txt` holds `date ⇥ from ⇥ to`; downloaded subtitles are written as `#made ⇥ path`. *Geri al* reads it.
+- **Log file:** each line of `_arsivci_kayit.txt` holds `date ⇥ from ⇥ to`; downloaded subtitles are written as `#made ⇥ path`. *Geri al* (Undo) reads it, but whatever the log says it only touches videos and subtitles inside this library.
 - **`.arsivci.json`:** a hidden file in each film/show folder with its TMDb id, details and badges. *İkonları yenile* (Refresh) and `Kütüphane.html` read it instead of asking the APIs again. Folders from older versions get one on their first refresh.
 - **Only one window at a time.** Two windows could share the settings and try to move the same files.
 
@@ -146,7 +146,7 @@ Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 dotnet publish -c Release -o publish
 ```
 
-This produces `publish\ArchiveArchiver.exe`, a single file with .NET, WPF and MediaInfo inside.
+This produces `publish\ArchiveArchiver.exe`, a single file with .NET, WPF and MediaInfo inside. The build stops if a package has a known high or critical vulnerability (NuGet audit, `NU1903` / `NU1904`).
 
 ### Self-test
 
@@ -191,8 +191,14 @@ git push origin v1.5.0
 
 Pull requests and manual runs get the same build and tests without a release; the exe and screenshots of the window are kept as artifacts on the Actions page.
 
+[Dependabot](.github/dependabot.yml) opens weekly pull requests for package and action updates; merging a NuGet one publishes a new release, merging an action one doesn't. [CodeQL](.github/workflows/codeql.yml) scans the code for vulnerabilities on every push and once a week.
+
 ## Built with
 
-[WPF-UI](https://github.com/lepoco/wpfui) · [MediaInfo](https://mediaarea.net/MediaInfo) · [TMDb](https://www.themoviedb.org) · [OMDb](https://www.omdbapi.com) · [Fanart.tv](https://fanart.tv)
+[WPF-UI](https://github.com/lepoco/wpfui) · [MediaInfo](https://mediaarea.net/MediaInfo) · [TMDb](https://www.themoviedb.org) · [OMDb](https://www.omdbapi.com) · [Fanart.tv](https://fanart.tv) · [OpenSubtitles](https://www.opensubtitles.com)
+
+## License
+
+[MIT](LICENSE). Licenses of the libraries inside the exe: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 
 <sub>This product uses the TMDB API but is not endorsed or certified by TMDB.</sub>

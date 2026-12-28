@@ -12,6 +12,9 @@
     <Version>1.0.0</Version>
     <Product>Arşivci</Product>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- A package (direct or transitive) with a known high or critical vulnerability stops the build, and so the release. -->
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>
   </PropertyGroup>
 
   <!-- dotnet publish -c Release  ->  one ArchiveArchiver.exe with .NET, WPF and MediaInfo inside -->
@@ -24,7 +27,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="MediaInfo.Wrapper.Core" Version="26.1.0" />
+    <PackageReference Include="MediaInfo.Wrapper.Core" Version="26.12.0" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
     <Resource Include="Assets\app.ico" />
   </ItemGroup>

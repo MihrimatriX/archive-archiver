@@ -1,0 +1,21 @@
+# Weekly update pull requests. Merging a NuGet one releases a new exe, as any push to main does. Action updates don't
+# change the exe, so their title carries "[skip release]" (release.yml looks for it in the merge commit's message).
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      nuget:
+        patterns: ['*']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: '[skip release]'
+    groups:
+      actions:
+        patterns: ['*']

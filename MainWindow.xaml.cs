@@ -416,7 +416,7 @@ public partial class MainWindow : FluentWindow
                 Log($"⚠ {ex.Message}; kalan videolar için altyazı aranmadı.");
                 break;
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or System.Text.Json.JsonException)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
             {
                 Log($"⚠ {it.FileName}: altyazı alınamadı ({ex.Message}).");
             }
@@ -489,7 +489,7 @@ public partial class MainWindow : FluentWindow
         await Run("Geri alınıyor…", async _ =>
         {
             var skipped = await Organizer.Undo(log, lib, id, moves, created);
-            foreach (var s in skipped) Log($"⚠ Geri alınamadı (yerinde yok ya da eski yerde aynı isimde dosya var): {s}");
+            foreach (var s in skipped) Log($"⚠ Geri alınamadı (yerinde yok, bu kütüphanenin dışında ya da eski yerde aynı isimde dosya var): {s}");
             Organizer.RefreshShellIcons();
             WriteLibraryPage(lib);
             items.Clear();   // the list's paths and statuses describe the state before the undo

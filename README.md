@@ -125,7 +125,7 @@ Diske klasörün **kendisini değil, içindekileri** kök dizine yaz.
 ## Notlar
 
 - **Klasörler "salt okunur" görünüyor.** Windows özel klasör ikonunu ancak bu işaretle gösterir. İçindeki dosyalar etkilenmez.
-- **Kayıt dosyası:** `_arsivci_kayit.txt` her satırda `tarih ⇥ nereden ⇥ nereye` tutar; indirilen altyazılar `#made ⇥ yol` satırıyla yazılır. *Geri al* da buradan okur.
+- **Kayıt dosyası:** `_arsivci_kayit.txt` her satırda `tarih ⇥ nereden ⇥ nereye` tutar; indirilen altyazılar `#made ⇥ yol` satırıyla yazılır. *Geri al* da buradan okur, ama kayıtta ne yazarsa yazsın yalnızca bu kütüphanenin içindeki video ve altyazılara dokunur.
 - **`.arsivci.json`:** her film/dizi klasöründeki gizli dosya; TMDb kimliğini, bilgileri ve rozetleri tutar. *İkonları yenile* ve `Kütüphane.html` bundan okur, API'ye tekrar sormaz. Eski sürümlerin klasörleri ilk yenilemede bu dosyayı alır.
 - **Aynı anda tek pencere açılır.** İki pencere aynı ayarları paylaşıp aynı dosyaları taşımaya çalışabilirdi.
 
@@ -137,7 +137,7 @@ Diske klasörün **kendisini değil, içindekileri** kök dizine yaz.
 dotnet publish -c Release -o publish
 ```
 
-Komut `publish\ArchiveArchiver.exe` dosyasını üretir. Bu tek dosyanın içinde .NET, WPF ve MediaInfo vardır.
+Komut `publish\ArchiveArchiver.exe` dosyasını üretir. Bu tek dosyanın içinde .NET, WPF ve MediaInfo vardır. Paketlerden birinde bilinen yüksek ya da kritik bir güvenlik açığı varsa derleme durur (NuGet denetimi, `NU1903` / `NU1904`).
 
 ### Kendi kendini test
 
@@ -184,8 +184,14 @@ git push origin v1.5.0
 
 Pull request'lerde ve elle başlatılan çalışmalarda aynı derleme ve testler çalışır, sürüm çıkmaz; exe ve pencerenin ekran görüntüleri Actions sayfasında artifact olarak durur.
 
+[Dependabot](.github/dependabot.yml) her hafta paket ve action güncellemeleri için pull request açar; NuGet güncellemesini birleştirmek yeni sürüm çıkarır, action güncellemesi çıkarmaz. [CodeQL](.github/workflows/codeql.yml) kodu her push'ta ve haftada bir güvenlik açıklarına karşı tarar.
+
 ## Kullanılanlar
 
-[WPF-UI](https://github.com/lepoco/wpfui) · [MediaInfo](https://mediaarea.net/MediaInfo) · [TMDb](https://www.themoviedb.org) · [OMDb](https://www.omdbapi.com) · [Fanart.tv](https://fanart.tv)
+[WPF-UI](https://github.com/lepoco/wpfui) · [MediaInfo](https://mediaarea.net/MediaInfo) · [TMDb](https://www.themoviedb.org) · [OMDb](https://www.omdbapi.com) · [Fanart.tv](https://fanart.tv) · [OpenSubtitles](https://www.opensubtitles.com)
+
+## Lisans
+
+[MIT](LICENSE). Exe'nin içindeki kütüphanelerin lisansları: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 
 <sub>This product uses the TMDB API but is not endorsed or certified by TMDB.</sub>

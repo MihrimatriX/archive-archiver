@@ -15,7 +15,8 @@ public class SubtitleStopException(string message) : InvalidOperationException(m
 /// file's OpenSubtitles hash, so a subtitle cut for this exact release wins when there is one.
 public class SubtitleService(string apiKey, IReadOnlyList<string> languages)
 {
-    private static readonly HttpClient Http = new() { BaseAddress = new Uri("https://api.opensubtitles.com/api/v1/"), Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HttpClient Http = new() { BaseAddress = new Uri("https://api.opensubtitles.com/api/v1/"), Timeout = TimeSpan.FromSeconds(30),
+                                                      MaxResponseContentBufferSize = 16 << 20 };   // subtitles are text: anything bigger isn't one
 
     static SubtitleService()
     {
@@ -62,15 +63,19 @@ public class SubtitleService(string apiKey, IReadOnlyList<string> languages)
         using var link = await Send(dl, ct);
         if (!link.IsSuccessStatusCode) return null;
         using var info = await JsonDocument.ParseAsync(await link.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-        if (!info.RootElement.TryGetProperty("link", out var l) || l.GetString() is not { Length: > 0 } fileUrl) return null;
+        if (!info.RootElement.TryGetProperty("link", out var l) || MetadataService.Web(l.GetString()) is not { } fileUrl) return null;
 
         var bytes = await Http.GetByteArrayAsync(fileUrl, ct);
-        var ext = info.RootElement.TryGetProperty("file_name", out var fn) && Path.GetExtension(fn.GetString()) is { Length: > 1 } e ? e.ToLowerInvariant() : ".srt";
+        var ext = Extension(info.RootElement.TryGetProperty("file_name", out var fn) ? fn.GetString() : null);
         var target = Path.Combine(Path.GetDirectoryName(video)!, $"{Path.GetFileNameWithoutExtension(video)}.{lang}{ext}");
         if (File.Exists(target)) return null;
         await File.WriteAllBytesAsync(target, bytes, ct);
         return target;
     }
+
+    /// The uploader named the file, so only a subtitle's extension is taken from it: "x.hta" must not land next to the video.
+    internal static string Extension(string? fileName) =>
+        fileName is not null && Organizer.IsSubtitle(fileName) ? Path.GetExtension(fileName).ToLowerInvariant() : ".srt";
 
     /// The best file in a /subtitles answer: wanted language order first, then an exact match for this release
     /// (hash), a trusted uploader, not for the hearing impaired, most downloaded. Machine translations never.
