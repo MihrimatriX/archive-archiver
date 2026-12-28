@@ -160,7 +160,7 @@ public static class Library
             : [it.TargetPath, Organizer.Target(it, library, collections: true), Organizer.Target(it, library)];
         return places.Distinct(StringComparer.OrdinalIgnoreCase)
             .SelectMany(p => Existing(Path.GetDirectoryName(p)!, it.Kind, it.Parsed.Season, it.Parsed.Episode))
-            .Where(f => !string.Equals(f, it.SourcePath, StringComparison.OrdinalIgnoreCase)).ToList();
+            .Where(f => !string.Equals(f, it.SourcePath, StringComparison.OrdinalIgnoreCase) && !NameParser.OtherPart(f, it.SourcePath)).ToList();
     }
 
     internal static List<string> Existing(string dir, MediaKind kind, int? season, int? episode)
@@ -190,11 +190,13 @@ public static class Library
         return page;
     }
 
+    /// Null for a folder without a video: its film was deleted, or moved out by hand.
     private static Dictionary<string, object?>? Entry(string library, string dir)
     {
         var d = Sidecar.Read(dir) ?? Legacy(dir);
         if (d is null) return null;
         var videos = Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Where(Organizer.IsVideo).Select(f => new FileInfo(f)).ToList();
+        if (videos.Count == 0) return null;
         var seasons = Directory.EnumerateDirectories(dir, "Season *").Count();
         var rel = Path.GetRelativePath(library, dir);
         string? Url(string file) => File.Exists(Path.Combine(dir, file)) ? UrlOf(Path.Combine(rel, file)) : null;

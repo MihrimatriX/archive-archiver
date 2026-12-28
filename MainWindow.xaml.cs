@@ -79,7 +79,7 @@ public partial class MainWindow : FluentWindow
 
         await Run("Taranıyor…", async _ =>
         {
-            var (found, discs) = await Task.Run(() =>
+            var (found, discs, images) = await Task.Run(() =>
             {
                 var videos = Directory
                     .EnumerateFiles(src, "*", new EnumerationOptions
@@ -89,11 +89,11 @@ public partial class MainWindow : FluentWindow
                         AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,   // $RECYCLE.BIN etc.
                     })
                     .Where(Organizer.IsVideo)
-                    .Select(f => (File: new FileInfo(f), Disc: Organizer.DiscFolder(f)))
+                    .Select(f => (File: new FileInfo(f), Disc: Organizer.DiscFolder(f), Other: Organizer.IsOtherImage(f)))
                     .ToList();
                 var folders = new Dictionary<string, Candidate?>(StringComparer.OrdinalIgnoreCase);
                 Candidate? Known(string dir) => folders.TryGetValue(dir, out var k) ? k : folders[dir] = Sidecar.Known(dir);
-                return (videos.Where(v => v.Disc is null && !Organizer.IsSample(v.File))
+                return (videos.Where(v => v is { Disc: null, Other: false } && !Organizer.IsSample(v.File))
                               .Select(v => v.File)
                               .OrderBy(f => f.FullName)
                               .Select(f =>
@@ -102,7 +102,8 @@ public partial class MainWindow : FluentWindow
                                   return new MediaItem { SourcePath = f.FullName, Parsed = parsed, Known = known, Size = f.Length };
                               })
                               .ToList(),
-                        videos.Select(v => v.Disc).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+                        videos.Select(v => v.Disc).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                        videos.Where(v => v is { Disc: null, Other: true }).Select(v => v.File.Name).ToList());
             });
 
             items.Clear();
@@ -110,6 +111,8 @@ public partial class MainWindow : FluentWindow
             ChipAll.IsChecked = true;
             FilterBox.Text = "";
             foreach (var d in discs) Log($"⚠ Blu-ray/DVD klasörü olduğu gibi bırakıldı: {d}");
+            if (images.Count > 0)
+                Log($"⚠ Film diski olmayan {images.Count} .iso dosyası atlandı: {string.Join(", ", images.Take(5))}{(images.Count > 5 ? "…" : "")}");
             Say((found.Count == 0 ? "Hiç video bulunamadı." : $"{found.Count} video bulundu ({Organizer.FormatSize(found.Sum(f => f.Size))}). Sıradaki adım: Eşleştir.")
                 + (discs.Count > 0 ? $" {discs.Count} Blu-ray/DVD klasörü atlandı (dosyaları ayrılırsa disk oynamaz)." : ""));
         });
@@ -176,7 +179,12 @@ public partial class MainWindow : FluentWindow
                 await ApplyMatch(group, [known], record, lib, settings.GroupCollections, _ => true);
                 return;
             }
-            var candidates = await svc.Search(group[0].Kind, parsed.Title, parsed.Year);
+            var (read, candidates) = await svc.Find(group[0].Kind, parsed);
+            if (read != parsed)
+            {
+                foreach (var it in group) it.Parsed = it.Parsed with { Title = read.Title, Year = read.Year };
+                parsed = read;
+            }
             if (Matcher.PickBest(candidates, parsed) is not { } best)
             {
                 foreach (var it in group) { it.Candidates = candidates; it.Status = NotFound; }
@@ -211,7 +219,7 @@ public partial class MainWindow : FluentWindow
         foreach (var folder in group.GroupBy(i => i.Kind == MediaKind.Series ? i.Parsed.Season : null))
         {
             var icon = await Organizer.PreviewIcon(meta, folder.Key);
-            foreach (var it in folder) it.FolderIcon = icon;
+            foreach (var it in folder) it.Icon = icon;
         }
     }
 
@@ -276,7 +284,8 @@ public partial class MainWindow : FluentWindow
         var batch = pending.Where(i => i.Include && (i.Kind == MediaKind.Movie || i.Parsed.Episode is not null))
             .GroupBy(i => (Path.GetDirectoryName(i.TargetPath)!.ToLowerInvariant(), i.Kind == MediaKind.Series ? i.Parsed.Episode : null))
             .Where(g => g.Count() > 1)
-            .SelectMany(g => g.Select(i => (Item: i, Others: g.Where(o => o != i).ToList())))
+            .SelectMany(g => g.Select(i => (Item: i, Others: g.Where(o => o != i && !NameParser.OtherPart(o.FileName, i.FileName)).ToList())))
+            .Where(x => x.Others.Count > 0)
             .ToDictionary(x => x.Item, x => x.Others);
         foreach (var it in pending)
         {
@@ -302,7 +311,7 @@ public partial class MainWindow : FluentWindow
         var q = NameParser.ParseName(SearchBox.Text.Trim());   // "Avatar 2009" -> title + year
         await Run("Aranıyor…", async _ =>
         {
-            it.Candidates = await new MetadataService(settings).Search(it.Kind, q.Title, q.Year);
+            it.Candidates = (await new MetadataService(settings).Find(it.Kind, q)).Found;
             Say(it.Candidates.Count == 0 ? "Sonuç yok, adı farklı yazmayı dene." : "Doğru olanı listeden seç.");
         });
     }
@@ -356,7 +365,7 @@ public partial class MainWindow : FluentWindow
         ParsedName now;
         if (KindSeries.IsChecked == true)
         {
-            if (Number(SeasonBox.Text, 0, 99) is not int season || Number(EpisodeBox.Text, 0, 999) is not int episode)
+            if (Number(SeasonBox.Text, 0, 99) is not int season || Number(EpisodeBox.Text, 0, 9999) is not int episode)
             {
                 Say("Dizi için sezon ve bölüm numarasını yaz (ör. 1 ve 3).");
                 return;
@@ -383,7 +392,7 @@ public partial class MainWindow : FluentWindow
                 foreach (var i in matched)
                 {
                     Place(i, lib, settings.GroupCollections, sure: true);
-                    i.FolderIcon = icon;
+                    i.Icon = icon;
                 }
             }
             else
@@ -391,7 +400,7 @@ public partial class MainWindow : FluentWindow
                 foreach (var i in group)
                 {
                     i.Meta = null;
-                    i.FolderIcon = null;
+                    i.Icon = null;
                     i.TargetPath = "";
                     i.Note = i.LibraryCopy = null;
                     i.Known = null;   // what its folder says is what the user just called wrong
@@ -524,9 +533,11 @@ public partial class MainWindow : FluentWindow
             }
             var stopped = ct.IsCancellationRequested;
             TransferText.Text = "";
-            CancelButton.Visibility = Visibility.Collapsed;   // from here on it's quick, and half-decorated folders help nobody
+            var movedFrom = moved.Where(i => !InPlace(i)).SelectMany(i => (i.Subtitles ?? []).Prepend(i.SourcePath)).ToList();
+            foreach (var d in await Task.Run(() => Organizer.Tidy(movedFrom, lib))) Log($"⚠ Boşalan klasör temizlenemedi: {d}");
 
-            if (subtitles && moved.Count > 0 && !stopped) await FetchSubtitles(moved, log);
+            if (subtitles && moved.Count > 0 && !stopped) await FetchSubtitles(moved, log, ct);
+            CancelButton.Visibility = Visibility.Collapsed;   // from here on it's quick, and half-decorated folders help nobody
 
             Say("Afişler, ikonlar ve sayfalar hazırlanıyor…");
             var done = 0;
@@ -556,7 +567,8 @@ public partial class MainWindow : FluentWindow
         }, cancellable: true, writes: true);
     }
 
-    private async Task FetchSubtitles(List<MediaItem> moved, string log)
+    /// Durdur ends only the search for subtitles: the films have moved, and their folders are still finished.
+    private async Task FetchSubtitles(List<MediaItem> moved, string log, CancellationToken ct)
     {
         var langs = SubtitleService.ParseLanguages(settings.SubtitleLanguages);
         if (langs.Count == 0) return;
@@ -569,13 +581,19 @@ public partial class MainWindow : FluentWindow
             var it = moved[i];
             try
             {
+                ct.ThrowIfCancellationRequested();
                 var present = await Task.Run(() => Organizer.SubtitleLanguages(it.TargetPath, langs));
-                if (await svc.Fetch(it.TargetPath, it.Meta!, it.Parsed, present) is { } sub)
+                if (await svc.Fetch(it.TargetPath, it.Meta!, it.Parsed, present, ct) is { } sub)
                 {
                     Organizer.LogMade(log, sub);
                     got++;
                     Log($"{it.FileName}  →  altyazı indirildi: {Path.GetFileName(sub)}", "ok");
                 }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                Log($"⚠ Altyazı araması durduruldu; {moved.Count - i} video için bakılmadı.");
+                break;
             }
             catch (SubtitleStopException ex)
             {
@@ -703,8 +721,9 @@ public partial class MainWindow : FluentWindow
         List<string> folders = [], collections = [];
         await Run("Kütüphaneye bakılıyor…", async _ =>
         {
-            folders = await Task.Run(() => Library.TitleFolders(lib));
-            collections = await Task.Run(() => Directory.Exists(lib) ? Directory.EnumerateDirectories(lib).Where(Library.IsCollection).ToList() : []);
+            // one without a video is left over from a film that is gone: nothing to redraw
+            folders = await Task.Run(() => Library.TitleFolders(lib).Where(Organizer.HasVideo).ToList());
+            collections = await Task.Run(() => Directory.Exists(lib) ? Directory.EnumerateDirectories(lib).Where(d => Library.IsCollection(d) && Organizer.HasVideo(d)).ToList() : []);
             Say(folders.Count == 0 ? "Kütüphanede Arşivci'nin düzenlediği klasör yok." : $"Kütüphanede {folders.Count} klasör var.");
         });
         if (folders.Count == 0) return;
@@ -825,7 +844,7 @@ public partial class MainWindow : FluentWindow
             var icon = await Organizer.PreviewIcon(m, season);
             foreach (var i in items.Where(i => i.Meta == m && (i.Kind == MediaKind.Series ? i.Parsed.Season : null) == season))
             {
-                i.FolderIcon = icon;
+                i.Icon = icon;
                 i.PostersChanged();
             }
             Say("İkon resmi değişti; Uygula bunu kullanacak.");

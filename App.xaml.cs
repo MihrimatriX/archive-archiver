@@ -7,6 +7,7 @@ namespace ArchiveArchiver;
 public partial class App : Application
 {
     private static Mutex? instanceLock;
+    private bool ownsCache;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -54,11 +55,18 @@ public partial class App : Application
         }
         CatchErrors();
         MetadataService.ClearCache();
+        ownsCache = true;
         var sandbox = e.Args.FirstOrDefault() == "--deneme";
         if (sandbox) SelfTest.Sandbox();
         var w = new MainWindow();
         if (sandbox) w.AppTitleBar.Title += "  ·  DENEME (gerçek dosyalara dokunmaz)";
         w.Show();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        base.OnExit(e);
+        if (ownsCache) MetadataService.ClearCache();   // not when a second window was turned away: the first one is using it
     }
 
     /// An error nobody caught used to close the window without a word. Now it is written to hata.txt and the user decides

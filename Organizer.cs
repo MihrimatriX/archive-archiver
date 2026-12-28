@@ -15,7 +15,7 @@ namespace ArchiveArchiver;
 public static class Organizer
 {
     public static readonly HashSet<string> VideoExt = new(StringComparer.OrdinalIgnoreCase)
-        { ".mkv", ".mp4", ".avi", ".m4v", ".mov", ".wmv", ".ts", ".m2ts", ".mpg", ".mpeg", ".flv", ".webm", ".divx" };
+        { ".mkv", ".mp4", ".avi", ".m4v", ".mov", ".wmv", ".ts", ".m2ts", ".mpg", ".mpeg", ".flv", ".webm", ".divx", ".rmvb", ".vob", ".iso" };
     private static readonly HashSet<string> SubExt = new(StringComparer.OrdinalIgnoreCase)
         { ".srt", ".sub", ".idx", ".ass", ".ssa", ".vtt", ".smi" };
 
@@ -23,13 +23,32 @@ public static class Organizer
     public static bool IsSubtitle(string path) => SubExt.Contains(Path.GetExtension(path));
 
     /// The disc folder a file belongs to ("Film" for "Film\BDMV\STREAM\00001.m2ts"), or null. Tara leaves those alone: a
-    /// Blu-ray or DVD copied as folders is dozens of streams that only play together.
+    /// Blu-ray or DVD copied as folders is dozens of streams that only play together. So are a DVD's files without their
+    /// VIDEO_TS folder: .vob beside .ifo.
     public static string? DiscFolder(string path)
     {
         for (var d = Path.GetDirectoryName(path); d is not null; d = Path.GetDirectoryName(d))
             if (Path.GetFileName(d).ToUpperInvariant() is "BDMV" or "VIDEO_TS") return Path.GetDirectoryName(d);
-        return null;
+        return Path.GetExtension(path).Equals(".vob", StringComparison.OrdinalIgnoreCase) && Path.GetDirectoryName(path) is { } dir
+            && Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*.ifo").Any() ? dir : null;
     }
+
+    /// An .iso that is no film: an installer, a game. A film's has a DVD's or a Blu-ray's folder in its root, and that name
+    /// stands in the image's directory, near the start.
+    public static bool IsOtherImage(string path)
+    {
+        if (!Path.GetExtension(path).Equals(".iso", StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var start = new byte[Math.Min(fs.Length, 8 << 20)];
+            fs.ReadExactly(start);
+            return start.AsSpan().IndexOf("VIDEO_TS"u8) < 0 && start.AsSpan().IndexOf("BDMV"u8) < 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }   // can't be read: leave it alone
+    }
+
+    public static bool HasVideo(string dir) => Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Any(IsVideo);
 
     // ---------- paths ----------
 
@@ -165,8 +184,7 @@ public static class Organizer
         {
             for (var d = Path.GetDirectoryName(to); d is not null && !Directory.Exists(d); d = Path.GetDirectoryName(d)) added.Add(d);
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-            await FileMover.Move(from, to, verifyHash, report, token);
-            File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm}\t{from}\t{to}{Environment.NewLine}");
+            await Logged(logFile, from, to, () => FileMover.Move(from, to, verifyHash, report, token));
         }
         void DropEmpty()
         {
@@ -192,6 +210,42 @@ public static class Organizer
         }
         if (left.Count > 0) DropEmpty();
         return left;
+    }
+
+    /// Moves a file with its line already in the log. Written afterwards, a line that can't be (the disk is full, another program
+    /// holds the log) would leave a moved file Geri al never hears of; this way the file stays. A move that fails takes its
+    /// line out again. If the power goes in between, the line names a file that isn't there, and Geri al skips it.
+    private static async Task Logged(string logFile, string from, string to, Func<Task> move)
+    {
+        FileStream log;
+        try { log = new(logFile, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw NotLogged(e); }
+        using (log)
+        {
+            var before = log.Seek(0, SeekOrigin.End);
+            try
+            {
+                log.Write(Encoding.UTF8.GetBytes($"{DateTime.Now:yyyy-MM-dd HH:mm}\t{from}\t{to}{Environment.NewLine}"));
+                log.Flush(true);
+            }
+            catch (IOException e)
+            {
+                Cut();
+                throw NotLogged(e);
+            }
+            try { await move(); }
+            catch
+            {
+                Cut();
+                throw;
+            }
+            void Cut()
+            {
+                try { log.SetLength(before); }
+                catch (IOException) { }
+            }
+        }
+        static IOException NotLogged(Exception e) => new($"kayıt dosyasına yazılamadığı için taşınmadı ({e.Message})", e);
     }
 
     /// A file Arşivci created rather than moved (a downloaded subtitle): logged so Geri al deletes it again.
@@ -268,6 +322,47 @@ public static class Organizer
             && from.StartsWith(old, StringComparison.OrdinalIgnoreCase) ? now + from[old.Length..] : from;
     }
 
+    /// The folders a file is in, up to (not including) the library; lib without its last backslash, so "E:" for a whole drive.
+    internal static IEnumerable<string> Above(string file, string lib)
+    {
+        for (var d = Path.GetDirectoryName(Path.GetFullPath(file)); d is not null && d.TrimEnd('\\').Length > lib.Length
+                 && d.StartsWith(lib + '\\', StringComparison.OrdinalIgnoreCase); d = Path.GetDirectoryName(d))
+            yield return d;
+    }
+
+    /// Folders without a video lose what Decorate made, then go if that leaves them empty. Returns those that wouldn't.
+    private static List<string> Clear(IEnumerable<string> dirs)
+    {
+        var leftover = new List<string>();
+        foreach (var d in dirs.OrderByDescending(d => d.Length))   // season folders before their show
+        {
+            try
+            {
+                if (!Directory.Exists(d) || HasVideo(d)) continue;
+                foreach (var f in Made.Select(f => Path.Combine(d, f)).Where(File.Exists))
+                {
+                    File.SetAttributes(f, FileAttributes.Normal);
+                    File.Delete(f);
+                }
+                File.SetAttributes(d, FileAttributes.Directory);   // drop the read-only flag the folder icon needed
+                if (!Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { leftover.Add(d); }
+        }
+        return leftover;
+    }
+
+    /// After Uygula: files that left a folder Arşivci had made (a match put right, "Koleksiyon klasörleri" switched) leave its
+    /// icon and pages behind, a film's folder without the film. Those go; the user's own folders stay as they are, whatever is
+    /// in them. moved: where the files were. Returns the folders that couldn't be cleaned up.
+    public static List<string> Tidy(IEnumerable<string> moved, string library)
+    {
+        var lib = Path.GetFullPath(library).TrimEnd('\\');
+        var dirs = moved.SelectMany(f => Above(f, lib)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var own = dirs.Where(d => InfoFile(d) is not null || Sidecar.Read(d) is not null).ToList();
+        return Clear(dirs.Where(d => own.Any(o => d.Equals(o, StringComparison.OrdinalIgnoreCase) || d.StartsWith(o + '\\', StringComparison.OrdinalIgnoreCase))));
+    }
+
     private sealed class Relay(Action<long> report) : IProgress<long>
     {
         public void Report(long value) => report(value);
@@ -283,7 +378,7 @@ public static class Organizer
                                                 IEnumerable<string>? created = null, IProgress<(long Done, long Total)>? progress = null, CancellationToken ct = default)
     {
         File.AppendAllText(logFile, $"#undo\t{id}{Environment.NewLine}");
-        List<string> back = [], skipped = [], leftover = [];
+        List<string> back = [], skipped = [];
         var failed = new List<(string, string)>();
         var lib = Path.GetFullPath(library).TrimEnd('\\');
         var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -320,26 +415,9 @@ public static class Organizer
             }
             catch (OperationCanceledException) { stopped = true; break; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { failed.Add((to, e.Message)); continue; }
-            // the season folder and its show folder, up to (not including) the library
-            for (var d = Path.GetDirectoryName(Path.GetFullPath(to)); d is not null && d.Length > lib.Length
-                     && d.StartsWith(lib + '\\', StringComparison.OrdinalIgnoreCase); d = Path.GetDirectoryName(d))
-                dirs.Add(d);
+            dirs.UnionWith(Above(to, lib));   // the season folder and its show folder
         }
-        foreach (var d in dirs.OrderByDescending(d => d.Length))   // season folders before their show
-        {
-            try
-            {
-                if (!Directory.Exists(d) || Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Any(IsVideo)) continue;
-                foreach (var f in Made.Select(f => Path.Combine(d, f)).Where(File.Exists))
-                {
-                    File.SetAttributes(f, FileAttributes.Normal);
-                    File.Delete(f);
-                }
-                File.SetAttributes(d, FileAttributes.Directory);   // drop the read-only flag the folder icon needed
-                if (!Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { leftover.Add(d); }
-        }
+        var leftover = Clear(dirs);
         if (!stopped && failed.Count == 0 && back.Count > 0) Forget(logFile, id);
         return new(back, skipped, failed, leftover, stopped);
     }
@@ -431,7 +509,7 @@ public static class Organizer
     /// The folder.ico Decorate will make, drawn straight from the urls (same image choice) so the list can show it
     /// before anything moves. Downloads on any thread, draws on the UI thread. Null when no image downloads.
     // ponytail: Apply downloads the same images again; keep the bytes on Meta if big libraries feel slow.
-    public static async Task<BitmapSource?> PreviewIcon(Meta m, int? season)
+    public static async Task<IconPreview?> PreviewIcon(Meta m, int? season)
     {
         var fronts = season is int n ? m.SeasonPosters.GetValueOrDefault(n, []).Concat(m.Posters) : m.Backdrops.Concat(m.Posters);
         var logoBytes = MetadataService.Fetch(m.Logos);   // both downloads at once
@@ -441,7 +519,8 @@ public static class Organizer
         {
             // Decode on the pool; the frozen bitmaps are then drawn on the UI thread, the only place WPF can draw.
             var (f, l) = await Task.Run(() => (Load(front), logo is null ? null : Load(logo)));
-            return await Application.Current.Dispatcher.InvokeAsync(() => Render(256, LeanImage(f), l, FolderTitle(m), season));
+            var icon = await Application.Current.Dispatcher.InvokeAsync(() => Render(256, LeanImage(f), l, FolderTitle(m), season));
+            return await Task.Run(() => new IconPreview(icon));
         }
         catch (Exception e) when (e is NotSupportedException or FileFormatException)
         {
@@ -696,6 +775,8 @@ public static class Organizer
         return rtb;
     }
 
+    internal static byte[] Png(BitmapSource image) => Encode(new PngBitmapEncoder(), image);
+
     private static byte[] Encode(BitmapEncoder enc, BitmapSource image)
     {
         enc.Frames.Add(BitmapFrame.Create(image));
@@ -712,7 +793,7 @@ public static class Organizer
     }
 
     /// width: icons are 256px, so 512 is plenty there; no need to decode a 4K backdrop. The printed cover asks for more.
-    private static BitmapImage Load(byte[] bytes, int width = 512)
+    internal static BitmapImage Load(byte[] bytes, int width = 512)
     {
         var img = new BitmapImage();
         img.BeginInit();

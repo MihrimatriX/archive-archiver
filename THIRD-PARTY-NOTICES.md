@@ -19,6 +19,9 @@ The Arşivci exe contains the components below; their licences ask for these not
 OpenSSL, [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) ile dağıtılır ve değiştirilmemiştir.
 MediaInfoLib'in kendi içinde kullandığı diğer kütüphaneler: https://mediaarea.net/en/MediaInfo/License
 
+TMDB logosu The Movie Database'in (TMDB) markasıdır; Hakkında bölümünde ve tanıtım sayfasında yalnızca kaynak göstermek için kullanılır.
+Dosya: [Wikimedia Commons, Tmdb.new.logo.svg](https://commons.wikimedia.org/wiki/File:Tmdb.new.logo.svg), Travis Bell, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Uygulamada aynı çizim WPF biçimindedir.
+
 Tanıtım sayfasındaki Sofia Sans yazı tipi SIL Open Font License 1.1 ile dağıtılır: [docs/fonts/OFL.txt](docs/fonts/OFL.txt).
 
 ## WPF-UI

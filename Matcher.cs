@@ -31,6 +31,9 @@ public static class Matcher
     public static bool Confident(Candidate c, ParsedName p, IEnumerable<Candidate>? all = null) =>
         YearScore(c, p) >= 0 && TitleScore(c, p) + YearScore(c, p) >= 3 && all?.Any(o => !ReferenceEquals(o, c) && Rival(o, c, p)) != true;
 
+    /// The very title, and the year too when the name has one: enough to prefer another reading of the name (ParsedName.Others).
+    public static bool Fits(Candidate c, ParsedName p) => TitleScore(c, p) == 3 && (p.Year is null || YearScore(c, p) > 0);
+
     /// The name fits this one just as well ("Dune.mkv": 1984 or 2021?), and it is known widely enough to be the one meant:
     /// a twentieth of the pick's votes on TMDb, or half its popularity (a remake just out has few votes yet). TMDb lists a
     /// dozen unheard-of shorts under most titles; those don't count. OMDb has no such numbers: there any namesake does.

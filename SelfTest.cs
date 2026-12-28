@@ -32,6 +32,18 @@ public static class SelfTest
         // a server in trouble is an error, not "no such film"
         Check(MetadataService.NoData(System.Net.HttpStatusCode.NotFound) && !MetadataService.NoData(System.Net.HttpStatusCode.ServiceUnavailable)
               && !MetadataService.NoData(System.Net.HttpStatusCode.TooManyRequests) && !MetadataService.NoData(System.Net.HttpStatusCode.Forbidden), "sunucu hatası 'bulunamadı' sayılıyor");
+        // the daily limit isn't a bad key
+        Check(MetadataService.OmdbRefusal("{\"Response\":\"False\",\"Error\":\"Request limit reached!\"}").Contains("sınırı")
+              && MetadataService.OmdbRefusal("{\"Response\":\"False\",\"Error\":\"Invalid API key!\"}").Contains("geçersiz"), "OMDb'nin günlük sınırı anahtar hatası sayılıyor");
+        // a tile's icon goes to disk and back: as transparent as it was
+        var drawn = Organizer.SampleIcon(FakeArt("Deneme", 2020, 0.3), "Deneme", null);
+        static byte[] Alpha(BitmapSource image)
+        {
+            var pixels = new byte[256 * 256 * 4];
+            new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0).CopyPixels(pixels, 256 * 4, 0);
+            return pixels.Where((_, i) => i % 4 == 3).ToArray();
+        }
+        Check(Organizer.Load(Organizer.Png(drawn), 256) is { PixelWidth: 256, PixelHeight: 256 } tile && Alpha(tile).SequenceEqual(Alpha(drawn)), "klasör ikonu önizlemesi diskten bozuk döndü");
         Check(Organizer.DiscFolder(@"D:\Filmler\Heat (1995)\BDMV\STREAM\00001.m2ts") == @"D:\Filmler\Heat (1995)" && Organizer.DiscFolder(@"D:\Filmler\Heat.m2ts") is null, "Blu-ray klasörü tanınmadı");
         Check(SubtitleService.ImdbNumber("tt0110912") == "110912" && string.Join(",", SubtitleService.ParseLanguages("tr, EN ,tr")) == "tr,en", "altyazı parametreleri");
         // what an API answer may not decide: the kind of file written to disk, and where an image is loaded from
@@ -43,11 +55,15 @@ public static class SelfTest
         Check(Updates.Parse("v1.10.2") == new Version(1, 10, 2) && Updates.Parse("v1.5.0-beta") is null && Updates.Parse(null) is null
               && !Updates.IsNewer(null), "sürüm etiketi okunamadı");
         Check(MainWindow.Licences() is var licences && licences.Contains("Ahmet Faruk Uzunkaya") && licences.Contains("MediaInfoLib"), "lisans metinleri exe'nin içinde değil");
+        Check(Organizer.Above(@"E:\Dizi (2005)\Season 01\a.mkv", "E:").SequenceEqual([@"E:\Dizi (2005)\Season 01", @"E:\Dizi (2005)"])
+              && !Organizer.Above(@"E:\Baska\a.mkv", @"E:\Arşiv").Any(), "temizlenecek klasörler: sürücünün kökü ya da kütüphane dışı");
         SettingsTest();
         await UndoGuardTest();
         await UndoRetryTest();
         await UndoMovedLibraryTest();
         KnownFolderTest();
+        await TidyTest();
+        DiscImageTest();
         await SubtitleFilesTest();
         await MoverTest();
         UiSmokeTest();
@@ -209,6 +225,13 @@ public static class SelfTest
         @"Gibi\1. Sezon\Bölüm 3.mp4",                               // a bare number in a season folder is an episode
         @"Gladiator (2000)\film.mkv",                               // the folder knows the title
         @"Heat (1995)\BDMV\STREAM\00001.m2ts",                      // a Blu-ray copied as folders -> left alone
+        "Wonder Woman 1984.mkv",                                    // the year is part of the title
+        "(2010) Inception.720p.mkv",                                // the year comes first; also a copy of the first file
+        "Fight Club - Dövüş Kulübü (1999).mkv",                     // the title in two languages
+        "Lost.1x1.avi",
+        "Gladyator.2000.CD1.avi",                                   // two parts of one film -> no Kopya
+        "Gladyator.2000.CD2.avi",
+        "Kurulum.iso",                                              // not a film disc -> skipped, the log says so
     ];
 
     /// Decorate marks folders read-only and desktop.ini system/hidden; clear that or Delete refuses.
@@ -248,6 +271,12 @@ public static class SelfTest
         Check(Clear("Dune 1984", dune) && Clear("Dune 2021", dune), "yılı yazan film boşuna işaretlendi");
         Check(Clear("Dune", dune[0], dune[2]), "bilinmeyen bir kısa film yüzünden işaretlendi");
         Check(!Clear("Dune", C("Dune", "Dune", 2021, 0), C("Dune", "Dune", 1984, 0) with { TmdbId = 2 }), "OMDb'de aynı adlı film işaretlenmedi");
+
+        // a year that belongs to the title, a title in two languages
+        bool Else(string file, Candidate c) => NameParser.ParseName(file).Others().Any(o => Matcher.Fits(c, o));
+        Check(Else("Wonder Woman 1984", C("Wonder Woman 1984", "Wonder Woman 1984", 2020, 50)) && Else("2001 - A Space Odyssey", C("2001: Uzay Macerası", "2001: A Space Odyssey", 1968, 40))
+              && Else("Fight Club - Dövüş Kulübü (1999)", C("Dövüş Kulübü", "Fight Club", 1999, 60)), "başlıktaki yıl ya da iki dilli ad tanınmadı");
+        Check(!Else("Fight Club - Dövüş Kulübü (1999)", C("Dövüş Kulübü", "Fight Club", 2020, 1)) && !Else("Batman - Başlangıç", C("Batman", "Batman", 1989, 40)), "adın yarısı yeterli sayıldı");
 
         string Key(string file) => new MediaItem { SourcePath = file, Parsed = NameParser.ParseName(file) }.GroupKey;
         Check(Key("Battlestar.Galactica.1978.S01E01") != Key("Battlestar.Galactica.2003.S01E01") && Key("Battlestar.Galactica.2003.S01E01") == Key("Battlestar.Galactica.2003.S02E05"),
@@ -457,6 +486,92 @@ public static class SelfTest
             Sidecar.Update(Path.Combine(root, "Dune (1984)"), new Meta { Title = "Dune", Year = 1984, TmdbId = 841, Directors = ["David Lynch"], Cast = ["Kyle MacLachlan"] }, [], season: false);
             var page = File.ReadAllText(Library.WritePage(root)!);
             Check(page.Contains("David Lynch") && page.Contains("Kyle MacLachlan"), "kütüphane sayfasında oyuncu ve yönetmen yok");
+        }
+        finally { Wipe(root); }
+    }
+
+    /// A film put right in the library leaves no empty folder of its old match behind, and a log nobody can write to stops the move.
+    private static async Task TidyTest()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-bosalan-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        try
+        {
+            var lib = Path.Combine(root, "arsiv");
+            var log = Path.Combine(root, "log.txt");
+            string Make(string rel)
+            {
+                var p = Path.Combine(lib, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+                File.WriteAllText(p, "x");
+                return p;
+            }
+            MediaItem Item(string video, string title, int year)
+            {
+                var it = new MediaItem { SourcePath = video, Parsed = NameParser.Parse(video), Meta = new Meta { Title = title, OriginalTitle = title, Year = year } };
+                it.TargetPath = Organizer.Target(it, lib);
+                return it;
+            }
+
+            // Arşivci's folder of the wrong match, as Uygula left it, and a folder of the user's own with a folder.jpg in it
+            var dune = Item(Make(@"Dune (2021)\Dune.mkv"), "Dune", 1984);
+            Make(@"Dune (2021)\Subs\2_English.srt");
+            foreach (var f in new[] { "folder.jpg", "folder.ico", "desktop.ini", "Bilgi.html", "kapak-dvd.jpg" }) Make(@"Dune (2021)\" + f);
+            var wrong = Path.GetDirectoryName(dune.SourcePath)!;
+            Sidecar.Update(wrong, new Meta { Title = "Yanlış Film", Year = 2021, TmdbId = 438631 }, [], season: false);
+            File.SetAttributes(wrong, File.GetAttributes(wrong) | FileAttributes.ReadOnly);
+            var arrival = Item(Make(@"Benim\Arrival.mkv"), "Arrival", 2016);
+            var mine = Make(@"Benim\folder.jpg");
+
+            Organizer.StartRun(log);
+            var from = new List<string>();
+            foreach (var it in new[] { dune, arrival })
+            {
+                it.Subtitles = Organizer.SubtitlesOf(it.SourcePath);
+                from.AddRange([it.SourcePath, .. it.Subtitles]);
+                await Organizer.Move(it, log);
+            }
+            Check(from.Count == 3, "taşınacak dosyalar: " + from.Count);
+            Sidecar.Update(Path.GetDirectoryName(dune.TargetPath)!, new Meta { Title = "Doğru Film", Year = 1984, TmdbId = 841 }, [], season: false);
+            Check(File.ReadAllText(Library.WritePage(lib)!) is var page && page.Contains("Doğru Film") && !page.Contains("Yanlış Film"), "videosu olmayan klasör kütüphane sayfasında");
+            Check(Organizer.Tidy(from, lib).Count == 0 && !Directory.Exists(wrong), "düzeltilen filmin eski klasörü kaldı");
+            Check(File.Exists(mine) && File.Exists(dune.TargetPath), "temizlik kullanıcının klasörüne ya da taşınan filme dokundu");
+
+            var run = Organizer.LastRun(log)!.Value;
+            var undo = await Organizer.Undo(log, lib, run.Id, run.Moves, run.Created);
+            Check(undo is { Failed.Count: 0, Skipped.Count: 0 } && File.Exists(dune.SourcePath) && File.Exists(arrival.SourcePath), "temizlenen klasöre geri alma çalışmadı");
+
+            // the log is held by another program: nothing moves; a move that fails leaves no line
+            var lines = File.ReadAllLines(log).Length;
+            var said = "";
+            using (new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.None))
+                try { await Organizer.Move(arrival, log); } catch (IOException e) { said = e.Message; }
+            Check(said.Contains("kayıt") && File.Exists(arrival.SourcePath) && !Directory.Exists(Path.GetDirectoryName(arrival.TargetPath)), "kayıt yazılamadığı hâlde dosya taşındı");
+            using (new FileStream(arrival.SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                try { await Organizer.Move(arrival, log); } catch (IOException) { said = ""; }
+            Check(said == "" && File.ReadAllLines(log).Length == lines, "taşınamayan dosya kayıtta kaldı");
+        }
+        finally { Wipe(root); }
+    }
+
+    /// Which .iso and .vob files are films of their own.
+    private static void DiscImageTest()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-imaj-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        try
+        {
+            string Make(string name, string text)
+            {
+                var p = Path.Combine(root, name);
+                Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+                File.WriteAllBytes(p, [.. new byte[40000], .. System.Text.Encoding.ASCII.GetBytes(text), .. new byte[5000]]);
+                return p;
+            }
+            Check(!Organizer.IsOtherImage(Make("Heat.iso", "VIDEO_TS")) && !Organizer.IsOtherImage(Make("Dune.ISO", "BDMV")) && Organizer.IsOtherImage(Make("Kurulum.iso", "SETUP.EXE")),
+                  "film diski ile kurulum diski ayrılamadı");
+            var part = Make(@"Heat\VTS_01_1.VOB", "x");
+            Check(Organizer.DiscFolder(part) is null, "tek başına .vob disk klasörü sayıldı");
+            Make(@"Heat\VTS_01_0.IFO", "x");
+            Check(Organizer.DiscFolder(part) == Path.GetDirectoryName(part), "VIDEO_TS klasörü olmayan DVD tanınmadı");
         }
         finally { Wipe(root); }
     }
@@ -710,7 +825,7 @@ public static class SelfTest
                         enc.Save(fs);
                     }
                     m.Posters.Add(poster);
-                    it.FolderIcon = Organizer.SampleIcon(bmp, Organizer.FolderTitle(m), it.Kind == MediaKind.Series ? parsed.Season : null);
+                    it.Icon = new IconPreview(Organizer.SampleIcon(bmp, Organizer.FolderTitle(m), it.Kind == MediaKind.Series ? parsed.Season : null));
                 }
                 it.Meta = m;
                 it.TargetPath = Organizer.Target(it, @"E:\Arşiv");

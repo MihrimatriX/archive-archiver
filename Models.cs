@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace ArchiveArchiver;
 
@@ -87,7 +88,8 @@ public class MediaItem : INotifyPropertyChanged
     public string? PosterThumb => PosterLarge?.Replace("/t/p/w780/", "/t/p/w185/").Replace("/fanart/", "/preview/");
     public string MatchText => Meta?.Display ?? "—";
     // Preview of the folder.ico Apply will create; set after matching.
-    public ImageSource? FolderIcon { get; set => Set(ref field, value); }
+    public IconPreview? Icon { get; set { Set(ref field, value); OnPropertyChanged(nameof(FolderIcon)); } }
+    public ImageSource? FolderIcon => Icon?.Image;
     // Tile caption: the match once there is one, the parsed name before that.
     public string Title => Meta?.Display ?? Parsed.Title;
     public string TargetPath { get; set => Set(ref field, value); } = "";
@@ -124,6 +126,35 @@ public class MediaItem : INotifyPropertyChanged
         if (EqualityComparer<T>.Default.Equals(f, v)) return;
         f = v;
         OnPropertyChanged(n);
+    }
+}
+
+/// The folder icon a tile shows. Drawn, it takes 256 KB, and a big library has thousands of them: it is kept as a file among the
+/// cached images and is in memory only while a tile on the screen shows it (or for good, when the disk won't take it).
+public sealed class IconPreview
+{
+    private readonly string? file;
+    private readonly BitmapSource? kept;
+    private readonly WeakReference<BitmapSource> shown;
+
+    public IconPreview(BitmapSource drawn)
+    {
+        shown = new(drawn);
+        file = MetadataService.Store(Organizer.Png(drawn));
+        if (file is null) kept = drawn;
+    }
+
+    public BitmapSource? Image
+    {
+        get
+        {
+            if (kept is not null) return kept;
+            if (shown.TryGetTarget(out var image)) return image;
+            try { image = Organizer.Load(File.ReadAllBytes(file!), 256); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or FileFormatException) { return null; }   // %TEMP% was emptied: the tile shows the poster
+            shown.SetTarget(image);
+            return image;
+        }
     }
 }
 

@@ -46,6 +46,20 @@ public class MetadataService(Settings s)
         return list;
     }
 
+    /// Search, and when that finds no sure match the other ways to read the name (ParsedName.Others). Returns the reading that
+    /// fitted, with its hits; the name as it was read at first when none did.
+    public async Task<(ParsedName Read, List<Candidate> Found)> Find(MediaKind kind, ParsedName p)
+    {
+        var found = await Search(kind, p.Title, p.Year);
+        if (Matcher.PickBest(found, p) is { } best && Matcher.Confident(best, p, found)) return (p, found);
+        foreach (var other in p.Others())
+        {
+            var more = await Search(kind, other.Title, other.Year);
+            if (Matcher.PickBest(more, other) is { } hit && Matcher.Fits(hit, other)) return (other, more);
+        }
+        return (p, found);
+    }
+
     private async Task<List<Candidate>> SearchTmdb(MediaKind kind, string title, int? year)
     {
         var tv = kind == MediaKind.Series;
@@ -285,13 +299,21 @@ public class MetadataService(Settings s)
     }
 
     // Matching downloads every preview image, Apply wants the same ones again: keep them on disk, not in memory,
-    // so a big library doesn't hold hundreds of MB. Wiped at startup.
+    // so a big library doesn't hold hundreds of MB. Wiped on exit, and at startup in case the last exit was a crash.
     private static readonly string Cache = Path.Combine(Path.GetTempPath(), "Arsivci-cache");
 
     public static void ClearCache()
     {
         try { Directory.Delete(Cache, true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// Keeps an image of our own beside the downloaded ones: its path, or null when the disk won't take it.
+    internal static string? Store(byte[] bytes)
+    {
+        var path = Path.Combine(Cache, "ikon-" + Guid.NewGuid().ToString("N"));
+        Remember(path, bytes);
+        return File.Exists(path) ? path : null;
     }
 
     private static void Remember(string path, byte[] bytes)
@@ -351,7 +373,7 @@ public class MetadataService(Settings s)
             }
             if (res.StatusCode == HttpStatusCode.Unauthorized)
                 throw new InvalidOperationException(req.RequestUri!.Host.Contains("omdb")
-                    ? "anahtar geçersiz ya da henüz etkinleştirilmemiş (OMDb e-postasındaki linke tıkla)"
+                    ? OmdbRefusal(await res.Content.ReadAsStringAsync())
                     : $"{req.RequestUri.Host}: API anahtarı geçersiz");
             if (NoData(res.StatusCode)) return null;
             if (!res.IsSuccessStatusCode)
@@ -361,6 +383,12 @@ public class MetadataService(Settings s)
             return doc.RootElement.Clone();
         }
     }
+
+    /// Why OMDb said 401. A key it doesn't know gets that, and by all accounts (its own docs don't say) so does a good key
+    /// whose 1,000 free requests a day are used up, with "Request limit reached!".
+    internal static string OmdbRefusal(string body) => body.Contains("limit", StringComparison.OrdinalIgnoreCase)
+        ? "günlük istek sınırı doldu (ücretsiz anahtarda 1.000), yarın yeniden dene"
+        : "anahtar geçersiz ya da henüz etkinleştirilmemiş (OMDb e-postasındaki linke tıkla)";
 
     // ---------- json helpers ----------
 

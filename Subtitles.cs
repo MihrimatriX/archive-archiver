@@ -69,7 +69,7 @@ public class SubtitleService(string apiKey, IReadOnlyList<string> languages)
         var ext = Extension(info.RootElement.TryGetProperty("file_name", out var fn) ? fn.GetString() : null);
         var target = Path.Combine(Path.GetDirectoryName(video)!, $"{Path.GetFileNameWithoutExtension(video)}.{lang}{ext}");
         if (File.Exists(target)) return null;
-        await File.WriteAllBytesAsync(target, bytes, ct);
+        await File.WriteAllBytesAsync(target, bytes, CancellationToken.None);   // it is here already; Durdur must not leave half a file
         return target;
     }
 
