@@ -437,6 +437,7 @@ public static class Organizer
     /// Downloads artwork, builds folder.ico + desktop.ini, the DVD and Blu-ray covers, writes Bilgi.html and the
     /// hidden .arsivci.json the library page and İkonları yenile read. Must run on the UI thread (WPF imaging).
     /// Artwork already in the folder is kept unless refresh; a refresh only replaces what downloads again.
+    /// A folder that won't take an icon (some network drives) gets everything else, and then the error.
     public static async Task Decorate(string folder, Meta m, int? season, bool refresh = false)
     {
         var posters = season is int n && m.SeasonPosters.TryGetValue(n, out var sp) ? sp.Concat(m.Posters) : m.Posters;
@@ -450,7 +451,8 @@ public static class Organizer
 
         // Front panel: the film's wide backdrop; season folders use their own poster so seasons look different.
         var front = season is null && File.Exists(Path.Combine(folder, "fanart.jpg")) ? Path.Combine(folder, "fanart.jpg") : jpg;
-        await SetIcon(folder, front, Art(folder, season, "logo.png"), FolderTitle(m), season, m.Overview);
+        var icon = SetIcon(folder, front, Art(folder, season, "logo.png"), FolderTitle(m), season, m.Overview);
+        await Task.WhenAny(icon);
 
         // MediaInfo reads can take a while per file
         var tech = await Task.Run(() => Directory.EnumerateFiles(folder).Where(IsVideo).Order().Select(ReadTech).ToList());
@@ -464,6 +466,7 @@ public static class Organizer
         Sidecar.Update(titleFolder, m, tech.SelectMany(t => t.Badges), season is not null, inCollection ? m.CollectionName : null);
         if (refresh)   // what older versions wrote: the plain-text page, the single DVD cover
             foreach (var old in new[] { "Bilgi.txt", "kapak.jpg" }) File.Delete(Path.Combine(folder, old));
+        await icon;
     }
 
     /// A collection's folder ("Yüzüklerin Efendisi Serisi"): its poster and backdrop, the folder icon, and a sidecar
@@ -475,9 +478,11 @@ public static class Organizer
             .Select(a => MetadataService.Download(a.Item1, Path.Combine(folder, a.Item2))));
         var front = new[] { "fanart.jpg", "folder.jpg" }.Select(f => Path.Combine(folder, f)).FirstOrDefault(File.Exists);
         var name = film.CollectionName ?? Path.GetFileName(folder);
-        if (front is not null) await SetIcon(folder, front, null, name, null, "");
+        var icon = front is null ? Task.CompletedTask : SetIcon(folder, front, null, name, null, "");
+        await Task.WhenAny(icon);
         var old = Sidecar.Read(folder);
         Sidecar.Write(folder, new SidecarData { Kind = "collection", TmdbId = film.CollectionId, Title = name, Added = old?.Added ?? DateTime.Now });
+        await icon;
     }
 
     /// folder.ico from front (+ logo or title), desktop.ini pointing at it with tip as the hover text, artwork hidden.
@@ -719,7 +724,9 @@ public static class Organizer
         if (season is int s)
         {
             var badge = Text2($"S{s:00}");
-            var r = new Rect(Panel.Left + Lean + 10, Panel.Bottom - badge.Height - 14, badge.Width + 16, badge.Height + 4);   // bottom-left; the logo owns top-right
+            // bottom-left, as the logo owns the top-right; without a logo the title is down there and the top is free
+            var r = logo is null ? new Rect(Panel.Left + 14, Panel.Top + 12, badge.Width + 16, badge.Height + 4)
+                : new Rect(Panel.Left + Lean + 10, Panel.Bottom - badge.Height - 14, badge.Width + 16, badge.Height + 4);
             dc.DrawRoundedRectangle(Vertical((255, 0xF2, 0xAE, 0x45, 0), (255, 0xC2, 0x76, 0x14, 1)),
                 new Pen(new SolidColorBrush(Color.FromArgb(120, 0x5A, 0x2E, 0x00)), 1.5), r, 8, 8);
             dc.DrawText(badge, new Point(r.X + 8, r.Y + 2));
@@ -1242,9 +1249,10 @@ public static class Organizer
         var videos = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Where(IsVideo).Order().ToList();
         if (videos.Count == 0) throw new InvalidOperationException("Bu klasörde video yok.");
         var folders = Directory.GetDirectories(root).Order().ToList();
+        var loose = Directory.EnumerateFiles(root).Where(IsVideo).Order().ToList();   // a season's episodes, a film's CD1 and CD2
 
-        var label = folders.Count == 1 && Directory.GetFiles(root).All(f => !IsVideo(f)) ? Path.GetFileName(folders[0]) : Path.GetFileName(root);
-        var icon = folders.Select(f => Path.Combine(f, "folder.ico")).FirstOrDefault(File.Exists);
+        var label = folders.Count == 1 && loose.Count == 0 ? Path.GetFileName(folders[0]) : Path.GetFileName(root);
+        var icon = folders.Prepend(root).Select(f => Path.Combine(f, "folder.ico")).FirstOrDefault(File.Exists);
         if (icon is not null)
         {
             WriteVisible(Path.Combine(root, "autorun.ico"), f => File.Copy(icon, f, true));
@@ -1259,7 +1267,7 @@ public static class Organizer
         }
         else
         {
-            File.WriteAllText(Path.Combine(root, "menu.hta"), MenuHta(root, label, folders), new UTF8Encoding(true));
+            File.WriteAllText(Path.Combine(root, "menu.hta"), MenuHta(root, label, folders, loose), new UTF8Encoding(true));
             run = "menu.hta";
             action = $"{label} — Menüyü aç";
         }
@@ -1276,13 +1284,20 @@ public static class Organizer
     }
 
     /// HTML Application (mshta) menu: unlike a browser page it can hand videos to the default player.
-    private static string MenuHta(string root, string label, List<string> folders)
+    private static string MenuHta(string root, string label, List<string> folders, List<string> loose)
     {
         static string Js(string s) => JsonSerializer.Serialize(s);   // escapes quotes/backslashes for inline JS
         static string Url(string rel) => string.Join("/", rel.Split(Path.DirectorySeparatorChar).Select(Uri.EscapeDataString));
         static string Html(string s) => System.Net.WebUtility.HtmlEncode(s);
 
         var cards = new StringBuilder();
+        // art: the folder whose folder.jpg is the poster, relative to root
+        void Card(string target, string art, string title, string sub)
+        {
+            var file = Path.Combine(art, "folder.jpg");
+            var poster = File.Exists(Path.Combine(root, file)) ? $"<img src=\"{Url(file)}\">" : "<div class=\"noimg\"></div>";
+            cards.Append($"<a class=\"card\" href=\"#\" onclick='go({Js(target)});return false'>{poster}<div class=\"t\">{Html(title)}</div><div class=\"s\">{sub}</div></a>\n");
+        }
         foreach (var f in folders)
         {
             var rel = Path.GetRelativePath(root, f);
@@ -1290,10 +1305,9 @@ public static class Organizer
             if (vids.Count == 0) continue;
             // One video -> play it; a series or multi-part folder -> open it in Explorer, where the season icons show.
             var target = vids.Count == 1 ? Path.GetRelativePath(root, vids[0]) : rel;
-            var poster = File.Exists(Path.Combine(f, "folder.jpg")) ? $"<img src=\"{Url(rel)}/folder.jpg\">" : "<div class=\"noimg\"></div>";
-            var sub = vids.Count == 1 ? "Oynat" : $"{vids.Count} video";
-            cards.Append($"<a class=\"card\" href=\"#\" onclick='go({Js(target)});return false'>{poster}<div class=\"t\">{Html(Path.GetFileName(f))}</div><div class=\"s\">{sub}</div></a>\n");
+            Card(target, rel, Path.GetFileName(f), vids.Count == 1 ? "Oynat" : $"{vids.Count} video");
         }
+        foreach (var v in loose) Card(Path.GetFileName(v), "", Path.GetFileNameWithoutExtension(v).Replace('.', ' ').Replace('_', ' '), "Oynat");
 
         return $$"""
             <!DOCTYPE html>
@@ -1309,7 +1323,7 @@ public static class Organizer
               .card { display: inline-block; vertical-align: top; width: 200px; margin: 12px; color: #eee; text-decoration: none; }
               .card img, .noimg { width: 200px; height: 300px; border-radius: 8px; background: #222; display: block; }
               .card:hover img, .card:hover .noimg { outline: 3px solid #4cc2ff; }
-              .t { font-size: 15px; margin-top: 10px; }
+              .t { font-size: 15px; margin-top: 10px; word-wrap: break-word; }
               .s { font-size: 12px; color: #888; }
             </style>
             <script>

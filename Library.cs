@@ -138,7 +138,7 @@ public static class Library
         var p = NameParser.Parse(video);
         if (Path.GetDirectoryName(video) is not { } dir) return (p, null);
         if (SeasonOf(dir) is int season && Path.GetDirectoryName(dir) is { } show && known(show) is { Kind: MediaKind.Series } tv)
-            return (new(p.IsEpisode && p.Title.Length > 0 ? p.Title : tv.Title, p.Year ?? tv.Year, season, p.Episode), tv);
+            return (new(p.IsEpisode && p.Title.Length > 0 ? p.Title : tv.Title, p.Year ?? tv.Year, season, p.Episode, LastEpisode: p.LastEpisode), tv);
         if (known(dir) is { Kind: MediaKind.Movie } film)
             return (p.IsEpisode || p.Title.Length == 0 ? new(film.Title, film.Year, null, null) : p with { TitleGuessed = false }, film);
         return (p, null);
@@ -159,16 +159,17 @@ public static class Library
         string[] places = it.Kind == MediaKind.Series ? [it.TargetPath]
             : [it.TargetPath, Organizer.Target(it, library, collections: true), Organizer.Target(it, library)];
         return places.Distinct(StringComparer.OrdinalIgnoreCase)
-            .SelectMany(p => Existing(Path.GetDirectoryName(p)!, it.Kind, it.Parsed.Season, it.Parsed.Episode))
+            .SelectMany(p => Existing(Path.GetDirectoryName(p)!, it.Parsed))
             .Where(f => !string.Equals(f, it.SourcePath, StringComparison.OrdinalIgnoreCase) && !NameParser.OtherPart(f, it.SourcePath)).ToList();
     }
 
-    internal static List<string> Existing(string dir, MediaKind kind, int? season, int? episode)
+    /// The films in dir, or its files with one of wanted's episodes.
+    internal static List<string> Existing(string dir, ParsedName wanted)
     {
-        if (!Directory.Exists(dir) || (kind == MediaKind.Series && episode is null)) return [];
+        if (!Directory.Exists(dir) || (wanted.IsEpisode && wanted.Episode is null)) return [];
         return Directory.EnumerateFiles(dir).Where(Organizer.IsVideo)
-            .Where(f => kind == MediaKind.Movie || NameParser.Parse(f) is var p   // with its folder: "Season 02\4. Bölüm.mp4"
-                        && p.Season == season && p.Episode == episode)
+            .Where(f => !wanted.IsEpisode || NameParser.Parse(f) is var p   // with its folder: "Season 02\4. Bölüm.mp4"
+                        && p.Season == wanted.Season && p.Episodes.Intersect(wanted.Episodes).Any())
             .ToList();
     }
 

@@ -182,7 +182,8 @@ public partial class MainWindow : FluentWindow
             var (read, candidates) = await svc.Find(group[0].Kind, parsed);
             if (read != parsed)
             {
-                foreach (var it in group) it.Parsed = it.Parsed with { Title = read.Title, Year = read.Year };
+                // a film that turns out to be an episode ("Band.of.Brothers.Part.01") is a group of its own
+                foreach (var it in group) it.Parsed = read.IsEpisode == parsed.IsEpisode ? it.Parsed with { Title = read.Title, Year = read.Year } : read;
                 parsed = read;
             }
             if (Matcher.PickBest(candidates, parsed) is not { } best)
@@ -281,12 +282,15 @@ public partial class MainWindow : FluentWindow
     {
         var pending = items.Where(i => i.Meta is not null && i.Status != Moved && i.TargetPath.Length > 0).ToList();
         copiesStale = false;
-        var batch = pending.Where(i => i.Include && (i.Kind == MediaKind.Movie || i.Parsed.Episode is not null))
-            .GroupBy(i => (Path.GetDirectoryName(i.TargetPath)!.ToLowerInvariant(), i.Kind == MediaKind.Series ? i.Parsed.Episode : null))
+        // "S01E01-E02" stands under both of its episodes
+        var batch = pending.Where(i => i.Include)
+            .SelectMany(i => i.Kind == MediaKind.Movie ? [(Item: i, Episode: -1)] : i.Parsed.Episodes.Select(e => (Item: i, Episode: e)))
+            .GroupBy(x => (Path.GetDirectoryName(x.Item.TargetPath)!.ToLowerInvariant(), x.Episode), x => x.Item)
             .Where(g => g.Count() > 1)
             .SelectMany(g => g.Select(i => (Item: i, Others: g.Where(o => o != i && !NameParser.OtherPart(o.FileName, i.FileName)).ToList())))
             .Where(x => x.Others.Count > 0)
-            .ToDictionary(x => x.Item, x => x.Others);
+            .GroupBy(x => x.Item)
+            .ToDictionary(g => g.Key, g => g.SelectMany(x => x.Others).Distinct().ToList());
         foreach (var it in pending)
         {
             var notes = new List<string>();
@@ -308,7 +312,8 @@ public partial class MainWindow : FluentWindow
     private async void Search_Click(object sender, RoutedEventArgs e)
     {
         if (List.SelectedItem is not MediaItem it || !HasKeys()) return;
-        var q = NameParser.ParseName(SearchBox.Text.Trim());   // "Avatar 2009" -> title + year
+        // "Avatar 2009" -> title + year. The list must hold what the file is: a film's no shows
+        var q = NameParser.ParseName(SearchBox.Text.Trim()) with { AsEpisode = null };
         await Run("Aranıyor…", async _ =>
         {
             it.Candidates = (await new MetadataService(settings).Find(it.Kind, q)).Found;
@@ -370,7 +375,8 @@ public partial class MainWindow : FluentWindow
                 Say("Dizi için sezon ve bölüm numarasını yaz (ör. 1 ve 3).");
                 return;
             }
-            now = old.IsEpisode ? old with { Season = season, Episode = episode, SeasonGuessed = false } : new(title, typed.Year, season, episode);
+            now = old.IsEpisode ? old with { Season = season, Episode = episode, SeasonGuessed = false, LastEpisode = episode == old.Episode ? old.LastEpisode : null }
+                : new(title, typed.Year, season, episode);
         }
         else now = old.IsEpisode ? new(title, typed.Year, null, null) : old;
         if (now == old) { Say("Dosya zaten böyle okunmuş; değişen bir şey yok."); return; }
@@ -764,10 +770,12 @@ public partial class MainWindow : FluentWindow
                         Log($"⚠ {name}: TMDb bu kaydı vermedi, eski hâli kaldı.");   // never write a nameless page over a good one
                     else
                     {
-                        await Organizer.Decorate(dir, meta, null, refresh: true);
+                        var show = Organizer.Decorate(dir, meta, null, refresh: true);
+                        await Task.WhenAny(show);   // failed or not, the seasons get theirs; it is reported below
                         foreach (var season in Directory.EnumerateDirectories(dir, "Season *"))
                             if (int.TryParse(Path.GetFileName(season)["Season ".Length..], out var n))
                                 await Organizer.Decorate(season, meta, n, refresh: true);
+                        await show;
                         Log($"{name}  →  yenilendi");
                     }
                 }

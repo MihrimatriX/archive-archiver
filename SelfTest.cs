@@ -44,6 +44,15 @@ public static class SelfTest
             return pixels.Where((_, i) => i % 4 == 3).ToArray();
         }
         Check(Organizer.Load(Organizer.Png(drawn), 256) is { PixelWidth: 256, PixelHeight: 256 } tile && Alpha(tile).SequenceEqual(Alpha(drawn)), "klasör ikonu önizlemesi diskten bozuk döndü");
+        // without a logo the season's badge stays off the title, which is in the lower part
+        static byte[] Below(BitmapSource image)
+        {
+            var pixels = new byte[256 * 108 * 4];
+            image.CopyPixels(new Int32Rect(0, 148, 256, 108), pixels, 256 * 4, 0);
+            return pixels;
+        }
+        var art = FakeArt("Deneme", 2020, 0.3);
+        Check(Below(Organizer.SampleIcon(art, "Breaking Bad", 1)).SequenceEqual(Below(Organizer.SampleIcon(art, "Breaking Bad", null))), "sezon rozeti dizinin adını kapatıyor");
         Check(Organizer.DiscFolder(@"D:\Filmler\Heat (1995)\BDMV\STREAM\00001.m2ts") == @"D:\Filmler\Heat (1995)" && Organizer.DiscFolder(@"D:\Filmler\Heat.m2ts") is null, "Blu-ray klasörü tanınmadı");
         Check(SubtitleService.ImdbNumber("tt0110912") == "110912" && string.Join(",", SubtitleService.ParseLanguages("tr, EN ,tr")) == "tr,en", "altyazı parametreleri");
         // what an API answer may not decide: the kind of file written to disk, and where an image is loaded from
@@ -64,6 +73,8 @@ public static class SelfTest
         KnownFolderTest();
         await TidyTest();
         DiscImageTest();
+        DiscMenuTest();
+        await NoIconTest();
         await SubtitleFilesTest();
         await MoverTest();
         UiSmokeTest();
@@ -124,7 +135,7 @@ public static class SelfTest
             Check(Sidecar.TmdbIdOf(dir) == (MediaKind.Movie, 293660), "İkonları yenile kimliği .arsivci.json'dan okuyamıyor");
             var page = File.ReadAllText(Library.WritePage(lib)!);
             Check(page.Contains("Deadpool") && page.Contains("ğüşiöç") && !page.Contains("<x>") && page.Contains("Deadpool%20%282016%29/folder.jpg"), "Kütüphane.html:\n" + page[..Math.Min(page.Length, 400)]);
-            Check(Library.Existing(dir, MediaKind.Movie, null, null).Count == 1, "kütüphanedeki kopya bulunamadı");
+            Check(Library.Existing(dir, it.Parsed).Count == 1, "kütüphanedeki kopya bulunamadı");
 
             // collections: a film of a TMDb collection goes one folder deeper, only when asked
             var lotr = new MediaItem { SourcePath = @"C:\x\LOTR.2001.mkv", Parsed = NameParser.ParseName("LOTR.2001"),
@@ -229,6 +240,11 @@ public static class SelfTest
         "(2010) Inception.720p.mkv",                                // the year comes first; also a copy of the first file
         "Fight Club - Dövüş Kulübü (1999).mkv",                     // the title in two languages
         "Lost.1x1.avi",
+        "Se7en (Yedi) 1995.mkv",                                    // the other language in brackets
+        "Band.of.Brothers.Part.01.mkv",                             // reads as a film, is a series -> Kontrol et
+        "Friends.S01E01-E02.mkv",                                   // two episodes in a file; one of them is there twice -> Kopya
+        "Friends.S01E02.mkv",
+        @"Game of Thrones\Season 1\Winter Is Coming.mkv",           // an episode by its folder only
         "Gladyator.2000.CD1.avi",                                   // two parts of one film -> no Kopya
         "Gladyator.2000.CD2.avi",
         "Kurulum.iso",                                              // not a film disc -> skipped, the log says so
@@ -273,10 +289,14 @@ public static class SelfTest
         Check(!Clear("Dune", C("Dune", "Dune", 2021, 0), C("Dune", "Dune", 1984, 0) with { TmdbId = 2 }), "OMDb'de aynı adlı film işaretlenmedi");
 
         // a year that belongs to the title, a title in two languages
-        bool Else(string file, Candidate c) => NameParser.ParseName(file).Others().Any(o => Matcher.Fits(c, o));
+        bool Else(string file, Candidate c) => NameParser.ParseName(file).Others().Any(o => o.IsEpisode == (c.Kind == MediaKind.Series) && Matcher.Fits(c, o));
         Check(Else("Wonder Woman 1984", C("Wonder Woman 1984", "Wonder Woman 1984", 2020, 50)) && Else("2001 - A Space Odyssey", C("2001: Uzay Macerası", "2001: A Space Odyssey", 1968, 40))
               && Else("Fight Club - Dövüş Kulübü (1999)", C("Dövüş Kulübü", "Fight Club", 1999, 60)), "başlıktaki yıl ya da iki dilli ad tanınmadı");
         Check(!Else("Fight Club - Dövüş Kulübü (1999)", C("Dövüş Kulübü", "Fight Club", 2020, 1)) && !Else("Batman - Başlangıç", C("Batman", "Batman", 1989, 40)), "adın yarısı yeterli sayıldı");
+
+        Check(Else("Se7en (Yedi) 1995", C("Yedi", "Se7en", 1995, 60)) && Else("Leon (Uzun Versiyon)", C("Leon", "Léon", 1994, 60)) && Else("1. Iron Man (2008)", C("Demir Adam", "Iron Man", 2008, 60))
+              && Else("Band.of.Brothers.Part.01", C("Band of Brothers", "Band of Brothers", 2001, 60) with { Kind = MediaKind.Series }), "parantezli, sıra numaralı ya da bölüm olan ad tanınmadı");
+        Check(!Else("12 Monkeys", C("Monkeys", "Monkeys", 2010, 1)) && !Else("Batman (Başlangıç)", C("Başlangıç", "Inception", 2010, 60)), "yılı olmayan adın bir parçası yeterli sayıldı");
 
         string Key(string file) => new MediaItem { SourcePath = file, Parsed = NameParser.ParseName(file) }.GroupKey;
         Check(Key("Battlestar.Galactica.1978.S01E01") != Key("Battlestar.Galactica.2003.S01E01") && Key("Battlestar.Galactica.2003.S01E01") == Key("Battlestar.Galactica.2003.S02E05"),
@@ -553,6 +573,50 @@ public static class SelfTest
         finally { Wipe(root); }
     }
 
+    /// The disc menu lists the videos in the folder itself too, not only its subfolders.
+    private static void DiscMenuTest()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-menu-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        try
+        {
+            string Menu(params string[] files)
+            {
+                var disc = Path.Combine(root, "disk" + files.Length);
+                foreach (var f in files.Select(f => Path.Combine(disc, f)))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(f)!);
+                    File.WriteAllText(f, "x");
+                }
+                Organizer.PrepareDisc(disc);
+                return File.ReadAllText(Path.Combine(disc, "menu.hta"));
+            }
+            static int Cards(string menu) => menu.Split("class=\"card\"").Length - 1;
+            var season = Menu("Gibi.S01E01.mkv", "Gibi.S01E02.mkv", "folder.jpg", "folder.ico");
+            Check(Cards(season) == 2 && season.Contains("go(\"Gibi.S01E02.mkv\")") && season.Contains("src=\"folder.jpg\"") && season.Contains("Gibi S01E02"), "sezon klasörünün disk menüsü:\n" + season);
+            Check(File.Exists(Path.Combine(root, "disk4", "autorun.ico")), "seçilen klasörün kendi ikonu diske konmadı");
+            var mixed = Menu(@"Heat (1995)\Heat.mkv", @"Heat (1995)\folder.jpg", "Dune.mkv");
+            Check(Cards(mixed) == 2 && mixed.Contains("Heat%20%281995%29/folder.jpg") && mixed.Contains("go(\"Dune.mkv\")"), "karışık klasörün disk menüsü:\n" + mixed);
+        }
+        finally { Wipe(root); }
+    }
+
+    /// A folder that won't take an icon still gets its info page and record, and the error is told.
+    private static async Task NoIconTest()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-ikonsuz-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "Heat.mkv"), "x");
+            FakePoster(Path.Combine(root, "folder.jpg"));
+            Directory.CreateDirectory(Path.Combine(root, "folder.ico"));   // in the icon's way
+            var said = false;
+            try { await Organizer.Decorate(root, new Meta { Title = "Heat", OriginalTitle = "Heat", Year = 1995, TmdbId = 949 }, null); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { said = true; }
+            Check(said && File.Exists(Path.Combine(root, "Bilgi.html")) && Sidecar.Read(root) is { TmdbId: 949 }, "ikon konamayınca bilgi sayfası da yazılmadı");
+        }
+        finally { Wipe(root); }
+    }
+
     /// Which .iso and .vob files are films of their own.
     private static void DiscImageTest()
     {
@@ -647,8 +711,8 @@ public static class SelfTest
             // the copy warning knows the season from the folder when the file name doesn't say it
             Make(@"arsiv\Gibi (2021)\Season 02\4. Bölüm.mp4");
             var gibi = Path.Combine(lib, @"Gibi (2021)\Season 02");
-            Check(Library.Existing(gibi, MediaKind.Series, 2, 4).Count == 1 && Library.Existing(gibi, MediaKind.Series, 2, 5).Count == 0
-                  && Library.Existing(gibi, MediaKind.Series, 2, null).Count == 0, "kütüphanedeki kopya bulunamadı");
+            int Copies(int? episode, int? last = null) => Library.Existing(gibi, new("Gibi", 2021, 2, episode, LastEpisode: last)).Count;
+            Check(Copies(4) == 1 && Copies(5) == 0 && Copies(null) == 0 && Copies(3, last: 4) == 1, "kütüphanedeki kopya bulunamadı");
             Check(FileMover.FreeSpace(Path.Combine(root, "henuz", "yok")) > 0, "boş yer okunamadı");
         }
         finally { Wipe(root); }
@@ -720,6 +784,16 @@ public static class SelfTest
         // Never shown: a shown window can't be wider than the build machine's screen, an unshown one is laid out at
         // whatever size Snap asks for.
         var w = new MainWindow { Width = 1360, Height = 860 };
+        // WPF never finishes sharing out the table's star columns in a window that isn't shown: they get their widths here
+        var stars = w.List.Columns.Where(c => c.Width.IsStar).ToDictionary(c => c, c => c.Width.Value);
+        foreach (var c in stars.Keys) c.Width = 100;
+        void Columns()
+        {
+            var shown = w.List.Columns.Where(c => c.Visibility == Visibility.Visible).ToLookup(stars.ContainsKey);
+            var free = w.List.ActualWidth - 24 - shown[false].Sum(c => c.ActualWidth);   // 24: the scroll bar and the edges
+            foreach (var c in shown[true]) c.Width = free * stars[c] / shown[true].Sum(o => stars[o]);
+        }
+
         w.LayoutForTest(1360);
         await Settle();
         Snap(w, Path.Combine(folder, "1-bos.png"));
@@ -735,7 +809,7 @@ public static class SelfTest
         Snap(w, Path.Combine(folder, "3b-duzelt.png"));
         w.ListViewForTest();
         await Settle();
-        Snap(w, Path.Combine(folder, "4-liste.png"));
+        Snap(w, Path.Combine(folder, "4-liste.png"), laidOut: Columns);
         w.ShowSettingsForTest();
         await Settle();
         Snap(w, Path.Combine(folder, "5-ayarlar.png"));
@@ -746,7 +820,7 @@ public static class SelfTest
         w.HideSettingsForTest();
         w.LayoutForTest(900);
         await Settle();
-        Snap(w, Path.Combine(folder, "6-dar.png"), 900, 860);
+        Snap(w, Path.Combine(folder, "6-dar.png"), 900, 860, Columns);
         w.Close();
         try { Wipe(art); }
         catch (IOException) { }   // the window's images may still hold their files; it's %TEMP%
@@ -758,8 +832,8 @@ public static class SelfTest
     }
 
     /// width/height: the window itself can't grow past the build machine's small screen, so its content is laid out
-    /// and drawn at this size directly.
-    private static void Snap(Window w, string path, int width = 1360, int height = 860)
+    /// and drawn at this size directly. laidOut: what is left to put right once the sizes are known.
+    private static void Snap(Window w, string path, int width = 1360, int height = 860, Action? laidOut = null)
     {
         var root = (FrameworkElement)w.Content;
         // an unshown window has no layout pass of its own: texts changed since the last Snap would keep their old size
@@ -771,6 +845,8 @@ public static class SelfTest
         Invalidate(root);
         root.Measure(new Size(width, height));
         root.Arrange(new Rect(0, 0, width, height));
+        root.UpdateLayout();
+        laidOut?.Invoke();
         root.UpdateLayout();
         var dv = new DrawingVisual();
         using (var dc = dv.RenderOpen())

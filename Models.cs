@@ -70,7 +70,7 @@ public class MediaItem : INotifyPropertyChanged
     public string FileName => Path.GetFileName(SourcePath);
     public string SizeText => Organizer.FormatSize(Size);
     public MediaKind Kind => Parsed.IsEpisode ? MediaKind.Series : MediaKind.Movie;
-    public string KindText => !Parsed.IsEpisode ? "Film" : $"Dizi · S{Parsed.Season:00}" + (Parsed.Episode is int e ? $"E{e:00}" : "");
+    public string KindText => !Parsed.IsEpisode ? "Film" : $"Dizi · S{Parsed.Season:00}" + (Parsed.Episode is int e ? $"E{e:00}" : "") + (Parsed.LastEpisode is int l ? $"-E{l:00}" : "");
     // Episodes of the same show share one match. The year tells namesakes apart (Battlestar Galactica 1978 and 2003).
     public string GroupKey => Kind == MediaKind.Movie ? "movie:" + SourcePath
         : Known is { } k ? $"tv#{k.TmdbId}/{k.ImdbId}" : $"tv:{Parsed.Title.ToLowerInvariant()}|{Parsed.Year}";

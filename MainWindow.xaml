@@ -495,7 +495,8 @@
                         <TextBlock Margin="0,10,0,0" TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                    Text="Ayrıntıları görmek, resmi değiştirmek ya da yanlış eşleşmeyi düzeltmek için bir dosya seç." />
                     </StackPanel>
-                    <ScrollViewer x:Name="DetailBody" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <!-- The scroll bar lies over the content: keep it in the card's own edge -->
+                    <ScrollViewer x:Name="DetailBody" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Margin="0,0,-12,0" Padding="0,0,12,0">
                         <Grid x:Name="DetailGrid">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />

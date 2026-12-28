@@ -54,7 +54,7 @@ public class MetadataService(Settings s)
         if (Matcher.PickBest(found, p) is { } best && Matcher.Confident(best, p, found)) return (p, found);
         foreach (var other in p.Others())
         {
-            var more = await Search(kind, other.Title, other.Year);
+            var more = await Search(other.IsEpisode && !p.IsEpisode ? MediaKind.Series : kind, other.Title, other.Year);
             if (Matcher.PickBest(more, other) is { } hit && Matcher.Fits(hit, other)) return (other, more);
         }
         return (p, found);
