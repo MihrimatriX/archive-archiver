@@ -27,7 +27,12 @@ public static class SelfTest
         // API keys: encrypted for this user, plain text from older versions still read, foreign blobs come back empty
         Check(Settings.Unprotect(Settings.Protect("abc123")) == "abc123" && Settings.Protect("abc123").StartsWith("dpapi:")
               && Settings.Unprotect("abc123") == "abc123" && Settings.Unprotect("dpapi:AAAA") == "" && Settings.Protect("") == "", "DPAPI anahtar saklama");
-        Check(Library.Score(["IMDb 8.6/10", "TMDb 8.5/10"]) == 8.6 && Library.Score(["Rotten Tomatoes 79%"]) == 7.9 && Library.Score([]) is null, "kütüphane puanı");
+        Check(Library.Score(["IMDb 8.6/10", "TMDb 8.5/10"]) == 8.6 && Library.Score(["Rotten Tomatoes 79%"]) == 7.9 && Library.Score(["Metacritic 74/100"]) == 7.4
+              && Library.Score([]) is null, "kütüphane puanı");
+        // a server in trouble is an error, not "no such film"
+        Check(MetadataService.NoData(System.Net.HttpStatusCode.NotFound) && !MetadataService.NoData(System.Net.HttpStatusCode.ServiceUnavailable)
+              && !MetadataService.NoData(System.Net.HttpStatusCode.TooManyRequests) && !MetadataService.NoData(System.Net.HttpStatusCode.Forbidden), "sunucu hatası 'bulunamadı' sayılıyor");
+        Check(Organizer.DiscFolder(@"D:\Filmler\Heat (1995)\BDMV\STREAM\00001.m2ts") == @"D:\Filmler\Heat (1995)" && Organizer.DiscFolder(@"D:\Filmler\Heat.m2ts") is null, "Blu-ray klasörü tanınmadı");
         Check(SubtitleService.ImdbNumber("tt0110912") == "110912" && string.Join(",", SubtitleService.ParseLanguages("tr, EN ,tr")) == "tr,en", "altyazı parametreleri");
         // what an API answer may not decide: the kind of file written to disk, and where an image is loaded from
         Check(SubtitleService.Extension("Film.eng.ASS") == ".ass" && SubtitleService.Extension("Film.hta") == ".srt" && SubtitleService.Extension("Film.srt.exe") == ".srt"
@@ -41,6 +46,8 @@ public static class SelfTest
         SettingsTest();
         await UndoGuardTest();
         await UndoRetryTest();
+        await UndoMovedLibraryTest();
+        KnownFolderTest();
         await SubtitleFilesTest();
         await MoverTest();
         UiSmokeTest();
@@ -101,7 +108,7 @@ public static class SelfTest
             Check(Sidecar.TmdbIdOf(dir) == (MediaKind.Movie, 293660), "İkonları yenile kimliği .arsivci.json'dan okuyamıyor");
             var page = File.ReadAllText(Library.WritePage(lib)!);
             Check(page.Contains("Deadpool") && page.Contains("ğüşiöç") && !page.Contains("<x>") && page.Contains("Deadpool%20%282016%29/folder.jpg"), "Kütüphane.html:\n" + page[..Math.Min(page.Length, 400)]);
-            Check(Library.Existing(Path.Combine(dir, "Deadpool.2016.2160p.mkv"), null, null).Count == 1, "kütüphanedeki kopya bulunamadı");
+            Check(Library.Existing(dir, MediaKind.Movie, null, null).Count == 1, "kütüphanedeki kopya bulunamadı");
 
             // collections: a film of a TMDb collection goes one folder deeper, only when asked
             var lotr = new MediaItem { SourcePath = @"C:\x\LOTR.2001.mkv", Parsed = NameParser.ParseName("LOTR.2001"),
@@ -190,13 +197,18 @@ public static class SelfTest
         "Breaking.Bad.S02E05.720p.mkv",                             // other season -> Season 02 next to Season 01
         "Yeşil.Yol.1999.mkv",                                       // Turkish title (The Green Mile), ş in the name
         "Kurtlar Vadisi Irak 2006.avi",                             // Turkish film, dotless ı
-        "Dune.mkv",                                                 // its name starts the next one's: that subtitle isn't its own
+        "Dune.mkv",                                                 // 1984 or 2021? -> Kontrol et; and the next one's subtitle isn't its own
         "Dune.Part.Two.2024.mkv",
         "Dune.Part.Two.2024.tr.srt",
         @"Arrival.2016.1080p\Arrival.2016.1080p.mkv",               // subtitles in a Subs folder go along
         @"Arrival.2016.1080p\Subs\2_English.srt",
         "Leyla ile Mecnun 1.Sezon 3.Bölüm.mp4",                      // Turkish episode name -> Season 01
         "Kurtlar Vadisi 12. Bölüm.mp4",                              // no season in the name -> season 1, Kontrol et
+        "Battlestar.Galactica.1978.S01E01.mkv",                     // two shows of the same name
+        "Battlestar.Galactica.2003.S01E01.mkv",
+        @"Gibi\1. Sezon\Bölüm 3.mp4",                               // a bare number in a season folder is an episode
+        @"Gladiator (2000)\film.mkv",                               // the folder knows the title
+        @"Heat (1995)\BDMV\STREAM\00001.m2ts",                      // a Blu-ray copied as folders -> left alone
     ];
 
     /// Decorate marks folders read-only and desktop.ini system/hidden; clear that or Delete refuses.
@@ -227,6 +239,19 @@ public static class SelfTest
         Check(Sure("Amelie 2001", C("Amelie", "Le Fabuleux Destin d'Amélie Poulain", 2001, 20)), "aynı yıl güvenilir olmalı");
         Check(!Sure("Dune 1984", C("Dune: Çöl Gezegeni", "Dune", 2021, 90)), "yeniden çevrim (yıl tutmuyor) işaretlenmeli");
         Check(!Sure("Avatar", C("Avatar: Suyun Yolu", "Avatar: The Way of Water", 2022, 300)), "yılsız devam filmi işaretlenmeli");
+
+        // namesakes: without a year nobody can tell, with one there is nothing to ask; unheard-of shorts don't count
+        Candidate V(string t, int y, double pop, int votes) => C(t, t, y, pop) with { TmdbId = y, Votes = votes };
+        Candidate[] dune = [V("Dune", 2021, 60, 13000), V("Dune", 1984, 12, 3200), V("Dune", 2020, 0.4, 3)];
+        bool Clear(string file, params Candidate[] all) => Matcher.Confident(Matcher.PickBest(all, NameParser.ParseName(file))!, NameParser.ParseName(file), all);
+        Check(!Clear("Dune", dune), "aynı adlı iki filmden biri sorulmadan seçildi");
+        Check(Clear("Dune 1984", dune) && Clear("Dune 2021", dune), "yılı yazan film boşuna işaretlendi");
+        Check(Clear("Dune", dune[0], dune[2]), "bilinmeyen bir kısa film yüzünden işaretlendi");
+        Check(!Clear("Dune", C("Dune", "Dune", 2021, 0), C("Dune", "Dune", 1984, 0) with { TmdbId = 2 }), "OMDb'de aynı adlı film işaretlenmedi");
+
+        string Key(string file) => new MediaItem { SourcePath = file, Parsed = NameParser.ParseName(file) }.GroupKey;
+        Check(Key("Battlestar.Galactica.1978.S01E01") != Key("Battlestar.Galactica.2003.S01E01") && Key("Battlestar.Galactica.2003.S01E01") == Key("Battlestar.Galactica.2003.S02E05"),
+              "aynı adlı iki dizi tek eşleşmeye düştü");
     }
 
     /// Cross-drive moves without a second drive: force the copy path, then check bytes, progress, cancel and no-overwrite.
@@ -302,9 +327,9 @@ public static class SelfTest
             var video = Make("ozel.mp4");                // a video, but not in the library
             var tool = Make(@"arsiv\arac.exe");          // in the library, but not a video
             var mine = Make(@"arsiv\Film.tr.srt");
-            var (skipped, _, _) = await Organizer.Undo(Path.Combine(root, "log.txt"), lib, "x",
+            var skipped = (await Organizer.Undo(Path.Combine(root, "log.txt"), lib, "x",
                 [(Path.Combine(root, "calinan.mp4"), video), (Path.Combine(root, "calisan.exe"), tool), (Path.Combine(root, "b.mp4"), Path.Combine(lib, "..", "ozel.mp4"))],
-                [outside, notes, mine]);
+                [outside, notes, mine])).Skipped;
             Check(skipped.Count == 5 && File.Exists(outside) && File.Exists(notes) && File.Exists(video) && File.Exists(tool) && !File.Exists(mine),
                   "geri alma kütüphane dışına dokundu: " + string.Join(", ", skipped));
         }
@@ -348,6 +373,90 @@ public static class SelfTest
             Check(Organizer.LastRun(log) is { Retry: false, Moves: [var before] } && before.To == New("once.mkv"), "geri alma bir önceki çalıştırmaya geçmedi");
             Organizer.Forget(log, Organizer.LastRun(log)!.Value.Id);
             Check(Organizer.LastRun(log) is null && File.Exists(New("once.mkv")), "bırakılan çalıştırma hâlâ geri alınmak isteniyor");
+        }
+        finally { Wipe(root); }
+    }
+
+    /// The library's drive has another letter than when the log was written; and an undo that moves nothing, or is stopped
+    /// before it starts, isn't used up.
+    private static async Task UndoMovedLibraryTest()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-surucu-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        try
+        {
+            var lib = Path.Combine(root, "arsiv");
+            var log = Path.Combine(root, "log.txt");
+            var film = Path.Combine(lib, "Dune (1984)", "Dune.mkv");
+            var sub = Path.Combine(lib, "Dune (1984)", "Dune.tr.srt");
+            Directory.CreateDirectory(Path.GetDirectoryName(film)!);
+            File.WriteAllText(film, "film");
+            File.WriteAllText(sub, "indirilen");
+            var old = Path.Combine(root, "eski", "Dune.mkv");
+
+            // a letter this PC doesn't use stands for the one the drive had then
+            var used = DriveInfo.GetDrives().Select(d => char.ToUpperInvariant(d.Name[0])).ToHashSet();
+            var letter = "QXYWVUTSRPONMLKJIHGFED".First(c => !used.Contains(c));
+            string Then(string path) => letter + path[1..];
+            Organizer.StartRun(log);
+            File.AppendAllText(log, $"2026-01-01 10:00\t{Then(old)}\t{Then(film)}{Environment.NewLine}");
+            Organizer.LogMade(log, Then(sub));
+
+            async Task<Organizer.UndoResult> Undo(string library, CancellationToken ct = default)
+            {
+                var r = Organizer.LastRun(log)!.Value;
+                return await Organizer.Undo(log, library, r.Id, r.Moves, r.Created, null, ct);
+            }
+            var elsewhere = Directory.CreateDirectory(Path.Combine(root, "baska")).FullName;   // none of the run's files are here
+            Check(await Undo(elsewhere) is { Back.Count: 0, Stopped: false } && Organizer.LastRun(log) is { Retry: true, Moves.Count: 1 }, "hiçbir dosya dönmediği hâlde geri alma hakkı bitti");
+            Check(await Undo(lib, new CancellationToken(true)) is { Back.Count: 0, Stopped: true } && File.Exists(film) && Organizer.LastRun(log) is not null, "durdurulan geri alma kayboldu");
+
+            File.WriteAllText(sub, "indirilen");
+            var done = await Undo(lib);
+            Check(done is { Back.Count: 1, Skipped.Count: 0, Failed.Count: 0 } && File.Exists(old) && !File.Exists(sub) && !Directory.Exists(Path.GetDirectoryName(film)),
+                  "sürücü harfi değişince geri alma çalışmadı: " + string.Join(", ", done.Skipped.Concat(done.Failed.Select(f => f.Why))));
+            Check(Organizer.LastRun(log) is null, "biten geri alma yeniden sunuluyor");
+        }
+        finally { Wipe(root); }
+    }
+
+    /// Scanning a library that is already in order: its folders say what the files are, not only the files' names.
+    private static void KnownFolderTest()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-bilinen-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        try
+        {
+            void Folder(string name, Meta m) => Sidecar.Update(Directory.CreateDirectory(Path.Combine(root, name)).FullName, m, [], season: false);
+            Folder("Dune (1984)", new Meta { Title = "Dune", OriginalTitle = "Dune", Year = 1984, TmdbId = 841 });
+            Folder("The Office (2005)", new Meta { Kind = MediaKind.Series, Title = "The Office", OriginalTitle = "The Office", Year = 2005, TmdbId = 2316 });
+            (ParsedName Parsed, Candidate? Known) See(string rel) => Library.Recognize(Path.Combine(root, rel), Sidecar.Known);
+
+            Check(See(@"Dune (1984)\Dune.mkv") is { Known: { TmdbId: 841, Kind: MediaKind.Movie }, Parsed: { Title: "Dune", Year: 1984, IsEpisode: false } }, "düzeltilmiş film yeniden taramada unutuldu");
+            Check(See(@"Dune (1984)\Dune.1x05.mkv") is { Known.TmdbId: 841, Parsed.IsEpisode: false }, "film klasöründeki dosya dizi sayıldı");
+            Check(See(@"The Office (2005)\Season 02\The.Office.S01E05.mkv") is { Known.TmdbId: 2316, Parsed: { Season: 2, Episode: 5 } }, "düzeltilmiş sezon unutuldu");
+            var pilot = See(@"The Office (2005)\Season 01\Pilot.mkv");
+            Check(pilot is { Known.TmdbId: 2316, Parsed: { Season: 1, Episode: null } }, "bölüm numarası olmayan dizi dosyası film sayıldı");
+            Check(See(@"Yeni\Dune.mkv") is { Known: null, Parsed.Title: "Dune" }, "düzenlenmemiş klasör tanındı");
+
+            // both stay where they are
+            foreach (var (rel, title, year) in new[] { (@"Dune (1984)\Dune.mkv", "Dune", 1984), (@"The Office (2005)\Season 01\Pilot.mkv", "The Office", 2005) })
+            {
+                var (parsed, known) = See(rel);
+                var it = new MediaItem { SourcePath = Path.Combine(root, rel), Parsed = parsed, Known = known, Meta = new Meta { Kind = known!.Kind, Title = title, OriginalTitle = title, Year = year } };
+                Check(Organizer.Target(it, root) == it.SourcePath, "düzenli dosya başka yere gidiyor: " + Organizer.Target(it, root));
+            }
+            Check(new MediaItem { SourcePath = "Pilot.mkv", Parsed = pilot.Parsed }.KindText == "Dizi · S01", "bölümsüz dizi yazısı");
+
+            // sorted before "Koleksiyon klasörleri" was switched on: the copy outside the collection's folder still counts
+            var film = new MediaItem { SourcePath = Path.Combine(root, "Yeni", "Dune.2160p.mkv"), Parsed = NameParser.ParseName("Dune.2160p"),
+                                       Meta = new Meta { Title = "Dune", OriginalTitle = "Dune", Year = 1984, CollectionName = "Dune Serisi" } };
+            film.TargetPath = Organizer.Target(film, root, collections: true);
+            File.WriteAllText(Path.Combine(root, "Dune (1984)", "Dune.mkv"), "x");
+            Check(Library.Existing(film, root).Count == 1, "koleksiyon ayarı değişince kopya bulunamadı");
+
+            // the library page finds a film by its cast
+            Sidecar.Update(Path.Combine(root, "Dune (1984)"), new Meta { Title = "Dune", Year = 1984, TmdbId = 841, Directors = ["David Lynch"], Cast = ["Kyle MacLachlan"] }, [], season: false);
+            var page = File.ReadAllText(Library.WritePage(root)!);
+            Check(page.Contains("David Lynch") && page.Contains("Kyle MacLachlan"), "kütüphane sayfasında oyuncu ve yönetmen yok");
         }
         finally { Wipe(root); }
     }
@@ -422,8 +531,9 @@ public static class SelfTest
 
             // the copy warning knows the season from the folder when the file name doesn't say it
             Make(@"arsiv\Gibi (2021)\Season 02\4. Bölüm.mp4");
-            Check(Library.Existing(Path.Combine(lib, @"Gibi (2021)\Season 02\Gibi.S02E04.mkv"), 2, 4).Count == 1
-                  && Library.Existing(Path.Combine(lib, @"Gibi (2021)\Season 02\Gibi.S02E05.mkv"), 2, 5).Count == 0, "kütüphanedeki kopya bulunamadı");
+            var gibi = Path.Combine(lib, @"Gibi (2021)\Season 02");
+            Check(Library.Existing(gibi, MediaKind.Series, 2, 4).Count == 1 && Library.Existing(gibi, MediaKind.Series, 2, 5).Count == 0
+                  && Library.Existing(gibi, MediaKind.Series, 2, null).Count == 0, "kütüphanedeki kopya bulunamadı");
             Check(FileMover.FreeSpace(Path.Combine(root, "henuz", "yok")) > 0, "boş yer okunamadı");
         }
         finally { Wipe(root); }

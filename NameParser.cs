@@ -4,9 +4,11 @@ using System.Text.RegularExpressions;
 namespace ArchiveArchiver;
 
 /// SeasonGuessed: the name has an episode but no season ("12. Bölüm"), so Season is only an assumption (1).
-public record ParsedName(string Title, int? Year, int? Season, int? Episode, bool SeasonGuessed = false)
+/// TitleGuessed: the file is only called "film" and its folder has no year, so the folder's name is a guess at the title.
+/// A season without an episode: a file in one of Arşivci's season folders whose name doesn't say which episode it is.
+public record ParsedName(string Title, int? Year, int? Season, int? Episode, bool SeasonGuessed = false, bool TitleGuessed = false)
 {
-    public bool IsEpisode => Season is not null && Episode is not null;
+    public bool IsEpisode => Season is not null;
 }
 
 public static partial class NameParser
@@ -31,6 +33,14 @@ public static partial class NameParser
     [GeneratedRegex(@"^S\s*(?<s>\d{1,2})$|\bS(?<s>\d{2})\b|\b(?<s>\d{1,2})" + Sep + SeasonWord + @"\b|\b" + SeasonWord + Sep + @"(?<s>\d{1,2})\b", AnyCase)]
     private static partial Regex SeasonFolderRx();
 
+    // Only looked for in a season folder, where a bare number can't be a film: "03", "3 - Pilot", "Bölüm 3", "Episode 03", "E3".
+    [GeneratedRegex(@"^(?:" + EpisodeWord + @"|EP?)?" + Sep + @"(?<e>\d{1,3})(?=$|[ ._-])", AnyCase)]
+    private static partial Regex BareEpisodeRx();
+
+    // Names that say nothing about the film: "film.mkv", "movie.mp4", MakeMKV's "title_t00.mkv", a disc's "00800.m2ts".
+    [GeneratedRegex(@"^(?:film|movie|main movie|video|feature|title ?t?\d{1,2}|vts \d\d \d|\d{5})$", AnyCase)]
+    private static partial Regex GenericRx();
+
     [GeneratedRegex(@"(?<!\d)(19\d{2}|20\d{2})(?!\d)")]
     private static partial Regex YearRx();
 
@@ -44,12 +54,14 @@ public static partial class NameParser
     [GeneratedRegex(@"\s{2,}")]
     private static partial Regex SpacesRx();
 
+    /// The file's name, and what its folders add to it: "S01E01.mkv" and "03.mkv" inside "Breaking Bad\Season 1\" get the
+    /// show (and the season), "Gladiator (2000)\film.mkv" its title, "Dune (1984)\Dune.mkv" its year.
     public static ParsedName Parse(string path)
     {
-        var parsed = ParseName(Path.GetFileNameWithoutExtension(path));
-        if (parsed.Title.Length > 0 && !parsed.SeasonGuessed) return parsed;
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var parsed = ParseName(stem);
 
-        // "S01E01.mkv" inside "Breaking Bad\Season 1\" -> the folders know the show, and the season of a "3. Bölüm.mp4".
+        // the nearest folder that is more than a season's: the show's, or the film's own
         ParsedName? show = null;
         int? season = null;
         for (var dir = Path.GetDirectoryName(path); dir is not null && show is null; dir = Path.GetDirectoryName(dir))
@@ -60,8 +72,25 @@ public static partial class NameParser
             var name = m.Success ? folder[..m.Index].Trim(' ', '.', '_', '-', '(', '[') : folder;
             if (name.Length > 0 || !m.Success) show = ParseName(name);
         }
+        var owner = show ?? new ParsedName("", null, null, null);
+
+        if (!parsed.IsEpisode && season is not null && owner.Title.Length > 0 && BareEpisode(stem, owner.Title) is int episode)
+            return new(owner.Title, owner.Year, season, episode);
         if (parsed.SeasonGuessed && season is not null) parsed = parsed with { Season = season, SeasonGuessed = false };
-        return parsed.Title.Length > 0 ? parsed : parsed with { Title = show?.Title ?? "", Year = parsed.Year ?? show?.Year };
+        if (parsed.Title.Length == 0) return parsed with { Title = owner.Title, Year = parsed.Year ?? owner.Year };
+        if (!parsed.IsEpisode && owner.Title.Length > 0 && GenericRx().IsMatch(parsed.Title))
+            return parsed with { Title = owner.Title, Year = parsed.Year ?? owner.Year, TitleGuessed = owner.Year is null };
+        return parsed.Year is null && owner.Year is not null && Matcher.Norm(parsed.Title) == Matcher.Norm(owner.Title)
+            ? parsed with { Year = owner.Year } : parsed;
+    }
+
+    /// The episode in "03", "Bölüm 3" or, after the show's own name, "Gibi 03 - Pilot". "24.mkv" of the show 24 is episode 24.
+    private static int? BareEpisode(string stem, string show)
+    {
+        stem = BracketRx().Replace(stem, " ").Replace('_', ' ').Replace('.', ' ').Trim(' ', '-');
+        var rest = stem.StartsWith(show, StringComparison.OrdinalIgnoreCase) ? stem[show.Length..].Trim(' ', '-') : stem;
+        return new[] { rest, stem }.Select(s => BareEpisodeRx().Match(s)).FirstOrDefault(m => m.Success) is { } m
+            ? int.Parse(m.Groups["e"].Value) : null;
     }
 
     public static ParsedName ParseName(string name)
@@ -141,5 +170,24 @@ public static partial class NameParser
         InFolder(@"D:\Diziler\Gibi (2021)\2. Sezon\4. Bölüm.mp4", "Gibi", 2021, 2, 4);
         InFolder(@"D:\Diziler\Leyla ile Mecnun 3. Sezon\05. Bölüm.mp4", "Leyla ile Mecnun", null, 3, 5);
         InFolder(@"D:\Diziler\Ezel\Ezel 7. Bölüm.mp4", "Ezel", null, 1, 7, true);
+        // in a season folder a number is enough
+        InFolder(@"D:\Diziler\Breaking Bad\Season 1\03.mkv", "Breaking Bad", null, 1, 3);
+        InFolder(@"D:\Diziler\Breaking Bad\Season 1\03 - Pilot.720p.mkv", "Breaking Bad", null, 1, 3);
+        InFolder(@"D:\Diziler\Gibi (2021)\1. Sezon\Bölüm 3.mp4", "Gibi", 2021, 1, 3);
+        InFolder(@"D:\Diziler\Gibi (2021)\1. Sezon\Gibi 04.mp4", "Gibi", 2021, 1, 4);
+        InFolder(@"D:\Diziler\Friends\Season 2\Episode 12.avi", "Friends", null, 2, 12);
+        InFolder(@"D:\Diziler\24\Season 1\24.mkv", "24", null, 1, 24);
+        InFolder(@"D:\Diziler\Dark (2017)\Dark.S01E02.mkv", "Dark", 2017, 1, 2);
+
+        void Film(string path, string title, int? year, bool guessed = false) =>
+            Same(path, Parse(path), new ParsedName(title, year, null, null, TitleGuessed: guessed));
+        Film(@"D:\Filmler\Bölüm 3.mp4", "Bölüm 3", null);                       // no season folder: could be a film
+        Film(@"D:\Filmler\300.mkv", "300", null);
+        Film(@"D:\Diziler\Gibi\1. Sezon\Kamera Arkası.mp4", "Kamera Arkası", null);
+        Film(@"D:\Filmler\Gladiator (2000)\film.mkv", "Gladiator", 2000);       // a name that says nothing: the folder's
+        Film(@"D:\Filmler\Gladiator.2000.1080p\title_t00.mkv", "Gladiator", 2000);
+        Film(@"D:\İndirilenler\movie.1080p.mkv", "İndirilenler", null, true);   // and only a guess when it has no year
+        Film(@"D:\Filmler\Dune (1984)\Dune.mkv", "Dune", 1984);
+        Film(@"D:\Filmler\Bilim Kurgu (2020)\Dune.mkv", "Dune", null);
     }
 }

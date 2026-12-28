@@ -79,25 +79,39 @@ public partial class MainWindow : FluentWindow
 
         await Run("Taranıyor…", async _ =>
         {
-            var found = await Task.Run(() => Directory
-                .EnumerateFiles(src, "*", new EnumerationOptions
-                {
-                    RecurseSubdirectories = true,
-                    IgnoreInaccessible = true,
-                    AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,   // $RECYCLE.BIN etc.
-                })
-                .Where(Organizer.IsVideo)
-                .Select(f => new FileInfo(f))
-                .Where(f => !Organizer.IsSample(f))
-                .OrderBy(f => f.FullName)
-                .Select(f => new MediaItem { SourcePath = f.FullName, Parsed = NameParser.Parse(f.FullName), Size = f.Length })
-                .ToList());
+            var (found, discs) = await Task.Run(() =>
+            {
+                var videos = Directory
+                    .EnumerateFiles(src, "*", new EnumerationOptions
+                    {
+                        RecurseSubdirectories = true,
+                        IgnoreInaccessible = true,
+                        AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,   // $RECYCLE.BIN etc.
+                    })
+                    .Where(Organizer.IsVideo)
+                    .Select(f => (File: new FileInfo(f), Disc: Organizer.DiscFolder(f)))
+                    .ToList();
+                var folders = new Dictionary<string, Candidate?>(StringComparer.OrdinalIgnoreCase);
+                Candidate? Known(string dir) => folders.TryGetValue(dir, out var k) ? k : folders[dir] = Sidecar.Known(dir);
+                return (videos.Where(v => v.Disc is null && !Organizer.IsSample(v.File))
+                              .Select(v => v.File)
+                              .OrderBy(f => f.FullName)
+                              .Select(f =>
+                              {
+                                  var (parsed, known) = Library.Recognize(f.FullName, Known);
+                                  return new MediaItem { SourcePath = f.FullName, Parsed = parsed, Known = known, Size = f.Length };
+                              })
+                              .ToList(),
+                        videos.Select(v => v.Disc).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+            });
 
             items.Clear();
             foreach (var it in found) items.Add(it);
             ChipAll.IsChecked = true;
             FilterBox.Text = "";
-            Say(found.Count == 0 ? "Hiç video bulunamadı." : $"{found.Count} video bulundu ({Organizer.FormatSize(found.Sum(f => f.Size))}). Sıradaki adım: Eşleştir.");
+            foreach (var d in discs) Log($"⚠ Blu-ray/DVD klasörü olduğu gibi bırakıldı: {d}");
+            Say((found.Count == 0 ? "Hiç video bulunamadı." : $"{found.Count} video bulundu ({Organizer.FormatSize(found.Sum(f => f.Size))}). Sıradaki adım: Eşleştir.")
+                + (discs.Count > 0 ? $" {discs.Count} Blu-ray/DVD klasörü atlandı (dosyaları ayrılırsa disk oynamaz)." : ""));
         });
     }
 
@@ -156,12 +170,21 @@ public partial class MainWindow : FluentWindow
         try
         {
             foreach (var it in group) it.Status = "Aranıyor…";
+            // Already in a folder Arşivci made: that says what it is. No search, and a match corrected by hand stays corrected.
+            if (group[0].Known is { } known && svc.Knows(known) && await svc.Details(known) is { } record)
+            {
+                await ApplyMatch(group, [known], record, lib, settings.GroupCollections, _ => true);
+                return;
+            }
             var candidates = await svc.Search(group[0].Kind, parsed.Title, parsed.Year);
-            var best = Matcher.PickBest(candidates, parsed);
-            if (best is null)
+            if (Matcher.PickBest(candidates, parsed) is not { } best)
+            {
                 foreach (var it in group) { it.Candidates = candidates; it.Status = NotFound; }
-            else
-                await ApplyMatch(group, candidates, best, svc, lib, settings.GroupCollections);
+                return;
+            }
+            var sure = Matcher.Confident(best, parsed, candidates);
+            await ApplyMatch(group, candidates, await Details(svc, best), lib, settings.GroupCollections,
+                             it => sure && it.Parsed is { SeasonGuessed: false, TitleGuessed: false });
         }
         catch (Exception ex)
         {
@@ -172,17 +195,17 @@ public partial class MainWindow : FluentWindow
     private static string Warnings(MetadataService svc) =>
         svc.Warnings.IsEmpty ? "" : "   ⚠ " + string.Join("  ", svc.Warnings.Select(w => $"{w.Key}: {w.Value}, atlandı."));
 
-    /// manual: the user picked it in the detail pane, so it needs no "Kontrol et".
-    private static async Task ApplyMatch(List<MediaItem> group, List<Candidate> candidates, Candidate pick, MetadataService svc, string lib,
-                                         bool collections, bool manual = false)
+    private static async Task<Meta> Details(MetadataService svc, Candidate pick) =>
+        await svc.Details(pick) ?? throw new InvalidOperationException("TMDb bu kaydı artık vermiyor");
+
+    /// sure: whether a file can go without "Kontrol et", as it does when the user picked the match in the detail pane.
+    private static async Task ApplyMatch(List<MediaItem> group, List<Candidate> candidates, Meta meta, string lib, bool collections, Func<MediaItem, bool> sure)
     {
-        var meta = await svc.Details(pick);
-        var sure = manual || Matcher.Confident(pick, group[0].Parsed);
         foreach (var it in group)
         {
             it.Candidates = candidates;
             it.Meta = meta;
-            Place(it, lib, collections, sure && (manual || !it.Parsed.SeasonGuessed));
+            Place(it, lib, collections, sure(it));
         }
         // Tiles swap the poster for the folder icon Apply will create: one per movie, one per season folder.
         foreach (var folder in group.GroupBy(i => i.Kind == MediaKind.Series ? i.Parsed.Season : null))
@@ -196,7 +219,18 @@ public partial class MainWindow : FluentWindow
     private static void Place(MediaItem it, string lib, bool collections, bool sure)
     {
         it.TargetPath = Organizer.Target(it, lib, collections);
+        it.Sure = sure;
         it.Status = InPlace(it) ? Organized : sure ? Matched : Unsure;
+    }
+
+    /// The library or the collection setting changed after matching: the same matches, other folders. Nothing is looked up again.
+    private async Task Retarget()
+    {
+        var lib = LibraryRoot();
+        foreach (var it in items.Where(i => i.Meta is not null && i.Status != Moved))
+            if (it.Status is Matched or Unsure or Organized) Place(it, lib, settings.GroupCollections, it.Sure);
+            else it.TargetPath = Organizer.Target(it, lib, settings.GroupCollections);   // an error keeps its message
+        await FindCopies();
     }
 
     /// Already where it belongs: Uygula only redoes its folder's icon and pages.
@@ -209,17 +243,18 @@ public partial class MainWindow : FluentWindow
     private async Task FindCopies()
     {
         var pending = items.Where(i => i.Meta is not null && i.Status != Moved && i.TargetPath.Length > 0).ToList();
+        var lib = LibraryRoot();
         // MediaInfo on the existing copies tells the user which one is the better release
-        var inLibrary = await Task.Run(() => pending.ToDictionary(it => it, it =>
+        var inLibrary = await Task.Run(() =>
         {
-            var existing = Library.Existing(it.TargetPath, it.Kind == MediaKind.Series ? it.Parsed.Season : null,
-                                            it.Kind == MediaKind.Series ? it.Parsed.Episode : null)
-                .Where(f => !string.Equals(f, it.SourcePath, StringComparison.OrdinalIgnoreCase))
-                .Where(f => !pending.Any(p => string.Equals(p.SourcePath, f, StringComparison.OrdinalIgnoreCase)))   // in this batch: counted below
-                .ToList();
-            return existing.Count == 0 ? null
-                : "Kütüphanede zaten var: " + string.Join(";  ", existing.Take(2).Select(f => $"{Path.GetFileName(f)} ({SafeDescribe(f)})"));
-        }));
+            var batch = pending.Select(p => p.SourcePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return pending.ToDictionary(it => it, it =>
+            {
+                var existing = Library.Existing(it, lib).Where(f => !batch.Contains(f)).ToList();   // in this batch: counted below
+                return existing.Count == 0 ? null
+                    : "Kütüphanede zaten var: " + string.Join(";  ", existing.Take(2).Select(f => $"{Path.GetFileName(f)} ({SafeDescribe(f)})"));
+            });
+        });
         foreach (var it in pending) it.LibraryCopy = inLibrary[it];
         UpdateCopyNotes();
     }
@@ -230,11 +265,15 @@ public partial class MainWindow : FluentWindow
         catch (Exception) { return Organizer.FormatSize(new FileInfo(file).Length); }
     }
 
-    /// The batch part of the note depends on which files are ticked, so it is recomputed whenever that changes.
+    private bool copiesStale;
+
+    /// The batch part of the note depends on which files are ticked, so it is recomputed whenever that changes: once for a
+    /// whole batch of ticks (see ScheduleUi), as it looks at every file.
     private void UpdateCopyNotes()
     {
         var pending = items.Where(i => i.Meta is not null && i.Status != Moved && i.TargetPath.Length > 0).ToList();
-        var batch = pending.Where(i => i.Include)
+        copiesStale = false;
+        var batch = pending.Where(i => i.Include && (i.Kind == MediaKind.Movie || i.Parsed.Episode is not null))
             .GroupBy(i => (Path.GetDirectoryName(i.TargetPath)!.ToLowerInvariant(), i.Kind == MediaKind.Series ? i.Parsed.Episode : null))
             .Where(g => g.Count() > 1)
             .SelectMany(g => g.Select(i => (Item: i, Others: g.Where(o => o != i).ToList())))
@@ -271,12 +310,19 @@ public partial class MainWindow : FluentWindow
     private async void Candidate_Selected(object sender, SelectionChangedEventArgs e)
     {
         if (CandidatesList.SelectedItem is not Candidate pick || List.SelectedItem is not MediaItem it || busy) return;
-        if (it.Meta is { } m && (m.TmdbId, m.ImdbId) == (pick.TmdbId, pick.ImdbId ?? m.ImdbId)) return;
-
         var group = items.Where(i => i.GroupKey == it.GroupKey && i.Status != Moved).ToList();
+        if (it.Meta is { } m && (m.TmdbId, m.ImdbId) == (pick.TmdbId, pick.ImdbId ?? m.ImdbId))
+        {
+            // the one it has already: the user says the yellow match is right
+            var unsure = group.Where(i => i.Status == Unsure).ToList();
+            foreach (var i in unsure) Place(i, LibraryRoot(), settings.GroupCollections, sure: true);
+            if (unsure.Count > 0) Say($"{unsure.Count} dosyanın eşleşmesi onaylandı: {pick.Display}");
+            return;
+        }
+
         await Run("Bilgiler alınıyor…", async _ =>
         {
-            await ApplyMatch(group, it.Candidates, pick, new MetadataService(settings), LibraryRoot(), settings.GroupCollections, manual: true);
+            await ApplyMatch(group, it.Candidates, await Details(new MetadataService(settings), pick), LibraryRoot(), settings.GroupCollections, _ => true);
             await FindCopies();
             Say($"{group.Count} dosya '{pick.Display}' ile eşleştirildi.");
         });
@@ -293,6 +339,8 @@ public partial class MainWindow : FluentWindow
         EpisodeBox.Text = it.Parsed.Episode?.ToString(CultureInfo.InvariantCulture) ?? "";
         KindHint.Text = it.Parsed.SeasonGuessed
             ? "Dosya adında sezon yazmıyor, 1. sezon varsayıldı. Doğru sezonu yazıp Düzelt'e bas; dizinin sezonu yazmayan öteki bölümlerine de uygulanır."
+            : it.Parsed.TitleGuessed ? "Dosyanın adı filmi söylemiyor, o yüzden klasörün adıyla arandı. Yanlışsa doğru adı aşağıdan ara."
+            : it.Parsed is { IsEpisode: true, Episode: null } ? "Dizi ve sezon klasörden alındı; dosya adında bölüm numarası yok. İstersen yazıp Düzelt'e bas."
             : "Bölüm film sanıldıysa ya da numarası yanlışsa burada düzelt; dosya yeniden eşleştirilir.";
     }
 
@@ -346,6 +394,7 @@ public partial class MainWindow : FluentWindow
                     i.FolderIcon = null;
                     i.TargetPath = "";
                     i.Note = i.LibraryCopy = null;
+                    i.Known = null;   // what its folder says is what the user just called wrong
                 }
                 await MatchGroup(group, new MetadataService(settings), lib);
             }
@@ -375,14 +424,20 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        var lib = Path.GetFullPath(LibraryRoot()).TrimEnd('\\') + '\\';
+        if (LibraryRoot().Length == 0) { Say("Önce Kütüphane klasörünü seç."); LibraryBox.Focus(); return; }
+        var lib = LibraryRoot().TrimEnd('\\') + '\\';
         // Targets were computed at match time; if the library box changed since, they point to the old place.
-        foreach (var stale in todo.Where(i => !i.TargetPath.StartsWith(lib, StringComparison.OrdinalIgnoreCase)))
-            stale.Status = "Kütüphane değişti, yeniden eşleştir";
-        todo = todo.Where(i => i.TargetPath.StartsWith(lib, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (todo.Count == 0) { Say("Kütüphane yolu eşleştirmeden sonra değişmiş; önce yeniden Eşleştir."); UpdateUi(); return; }
+        bool Stale() => todo.Any(i => !i.TargetPath.StartsWith(lib, StringComparison.OrdinalIgnoreCase));
+        if (Stale())
+        {
+            await Run("Kütüphane değişmiş, hedef klasörler yeniden hesaplanıyor…", _ => Retarget());
+            todo = Ready();
+            if (todo.Count == 0 || Stale()) return;   // it failed, and Run said why
+        }
+        if (copiesStale) UpdateCopyNotes();   // a box ticked a moment ago
 
         var moving = todo.Where(i => !InPlace(i)).ToList();
+        var unsure = moving.Count(i => i.Status == Unsure);
         var staying = todo.Count - moving.Count;
         var crossDrive = moving.Where(i => !FileMover.SameVolume(i.SourcePath, i.TargetPath)).Sum(i => i.Size);
         var free = crossDrive > 0 ? FileMover.FreeSpace(lib) : null;
@@ -396,6 +451,7 @@ public partial class MainWindow : FluentWindow
                       + (staying > 0 ? $"{staying} dosya zaten yerinde; yalnızca klasörlerinin ikonları ve sayfaları güncellenecek.\n\n" : "")
                       + (tight ? $"⚠ Yer yetmeyebilir: kopyalama için {Organizer.FormatSize(crossDrive)} gerekiyor, hedefte {Organizer.FormatSize(free!.Value)} boş. Sığmayan dosyalar hata verir ve kaynakta kalır.\n\n" : "")
                       + (crossDrive > 0 ? $"{Organizer.FormatSize(crossDrive)} başka bir sürücüye kopyalanacak; kaynak, kopya {(settings.VerifyHash ? "SHA-256 ile " : "")}doğrulandıktan sonra silinir. İstersen yarıda durdurabilirsin.\n\n" : "")
+                      + (unsure > 0 ? $"⚠ {unsure} dosya hâlâ sarı (Kontrol et): eşleşmesi yanlış olabilir, o zaman yanlış klasöre gider. Vazgeç deyip önce bakabilirsin.\n\n" : "")
                       + (copies > 0 ? $"⚠ {copies} dosyanın kütüphanede ya da bu taramada kopyası var.\n\n" : "")
                       + "Afişler indirilecek; klasör ikonları, Bilgi.html sayfaları ve DVD/Blu-ray kapakları oluşturulacak"
                       + (subtitles ? ", eksik altyazılar indirilecek" : "") + ".\n"
@@ -492,7 +548,7 @@ public partial class MainWindow : FluentWindow
                 .Concat(collections.Select(c => One(c.Key, () => Organizer.DecorateCollection(c.Key, c.Value)))));
             await Task.WhenAll(folders.Where(f => f.Value.Season is not null).Select(f => One(f.Key, () => Organizer.Decorate(f.Key, f.Value.Meta, f.Value.Season))));
             Organizer.RefreshShellIcons();
-            WriteLibraryPage(lib);
+            await WriteLibraryPage(lib);
             UpdateCopyNotes();
             Say(stopped ? $"Durduruldu. {moved.Count(i => !InPlace(i))} dosya taşındı; kalanlar yerinde, istersen yeniden Uygula."
                 : failed == 0 ? $"Bitti. {moved.Count} dosya düzenlendi." + (settings.LibraryPage ? " Kütüphane sayfası güncellendi." : "")
@@ -543,10 +599,11 @@ public partial class MainWindow : FluentWindow
         TransferText.Text = meter.Text();
     }
 
-    private void WriteLibraryPage(string lib)
+    /// On the pool: it looks into every folder of the library, which takes a while when that is big or on a NAS.
+    private async Task WriteLibraryPage(string lib)
     {
         if (!settings.LibraryPage) return;
-        try { Library.WritePage(lib); }
+        try { await Task.Run(() => Library.WritePage(lib)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log($"⚠ Kütüphane sayfası yazılamadı: {ex.Message}"); }
     }
 
@@ -584,13 +641,13 @@ public partial class MainWindow : FluentWindow
         if (Organizer.LastRun(log) is not var (id, moves, created, retry)) { Say("Bu kütüphanede geri alınacak bir Uygula yok."); return; }
         // Count videos like Uygula does; their subtitles ride along
         var videos = moves.Count(m => Organizer.IsVideo(m.To));
-        var downloaded = created.Count(File.Exists);
+        var downloaded = created.Count(f => File.Exists(Organizer.Here(f, lib)));
 
         var answer = await new MessageBox
         {
             Title = "Geri al",
             Content = (retry ? $"Geçen sefer geri taşınamayan {moves.Count} dosya (altyazılar dahil) yeniden denenecek"
-                             : $"Son Uygula'da taşınan {videos} dosya (altyazılarıyla) eski yerine geri taşınacak")
+                             : $"Son Uygula'da taşınan {videos} video (altyazılarıyla) eski yerine geri taşınacak")
                       + (downloaded > 0 ? $", indirilen {downloaded} altyazı silinecek" : "") + ".\n\n"
                       + "Eski yerinde aynı isimde dosya varsa o dosya olduğu yerde kalır. Boşalan klasörlerin afiş, ikon ve Bilgi.html dosyaları silinir."
                       + (retry ? "\n\nBu dosyalar kütüphanede kalsın istersen Bırak'ı seç; Geri al o zaman bir önceki Uygula'ya geçer." : ""),
@@ -606,21 +663,33 @@ public partial class MainWindow : FluentWindow
         }
         if (answer != MessageBoxResult.Primary) return;
 
-        await Run("Geri alınıyor…", async _ =>
+        await Run("Geri alınıyor…", async ct =>
         {
-            var (skipped, failed, leftover) = await Organizer.Undo(log, lib, id, moves, created);
+            TransferMeter? meter = null;
+            var progress = new Progress<(long Done, long Total)>(p =>
+            {
+                if (!writing) return;   // a late report, after it was done
+                meter ??= new(p.Total);
+                meter.Progress(p.Done);
+                Transfer(meter);
+            });
+            var (moved, skipped, failed, leftover, stopped) = await Organizer.Undo(log, lib, id, moves, created, progress, ct);
+            CancelButton.Visibility = Visibility.Collapsed;
             foreach (var s in skipped) Log($"⚠ Atlandı (yerinde yok, bu kütüphanenin dışında ya da eski yerde aynı isimde dosya var): {s}");
             foreach (var (file, why) in failed) Log($"Hata: {file} geri taşınamadı: {why}");
             foreach (var d in leftover) Log($"⚠ Klasör temizlenemedi: {d}");
             Organizer.RefreshShellIcons();
-            WriteLibraryPage(lib);
+            await WriteLibraryPage(lib);
             items.Clear();   // the list's paths and statuses describe the state before the undo
-            var back = videos - skipped.Count(Organizer.IsVideo) - failed.Count(f => Organizer.IsVideo(f.File));
-            Say(failed.Count > 0
+            var back = moved.Count(Organizer.IsVideo);
+            Say(stopped ? $"Durduruldu. {back} video geri taşındı; kalanlar için yeniden Geri al de."
+                : moved.Count == 0 && failed.Count == 0
+                ? "Hiçbir dosya geri taşınamadı ⚠ (nedeni günlükte). Geri al hakkın duruyor: sürücüyü ya da eski yerleri düzeltip yeniden dene."
+                : failed.Count > 0
                 ? $"Bitti, {failed.Count} hata var; {back} video geri taşındı. Kalanlar için dosyayı kullanan programı kapatıp ya da sürücüyü takıp yeniden Geri al de."
                 : skipped.Count > 0 ? $"Bitti, {back} video geri taşındı; {skipped.Count} dosya ⚠ atlandı, günlüğe bak."
                 : $"Bitti. {back} video geri taşındı.");
-        }, writes: true);
+        }, cancellable: true, writes: true);
     }
 
     // ---------- refresh ----------
@@ -631,9 +700,14 @@ public partial class MainWindow : FluentWindow
     {
         if (settings.TmdbKey == "") { OpenSettings(); Say("İkonları yenilemek için TMDb anahtarı gerekli."); return; }
         var lib = LibraryRoot();
-        var folders = Library.TitleFolders(lib);
-        var collections = Directory.Exists(lib) ? Directory.EnumerateDirectories(lib).Where(Library.IsCollection).ToList() : [];
-        if (folders.Count == 0) { Say("Kütüphanede Arşivci'nin düzenlediği klasör yok."); return; }
+        List<string> folders = [], collections = [];
+        await Run("Kütüphaneye bakılıyor…", async _ =>
+        {
+            folders = await Task.Run(() => Library.TitleFolders(lib));
+            collections = await Task.Run(() => Directory.Exists(lib) ? Directory.EnumerateDirectories(lib).Where(Library.IsCollection).ToList() : []);
+            Say(folders.Count == 0 ? "Kütüphanede Arşivci'nin düzenlediği klasör yok." : $"Kütüphanede {folders.Count} klasör var.");
+        });
+        if (folders.Count == 0) return;
 
         var answer = await new MessageBox
         {
@@ -691,7 +765,7 @@ public partial class MainWindow : FluentWindow
             }
             await Task.WhenAll(folders.Concat(collections).Select(One));
             Organizer.RefreshShellIcons();
-            WriteLibraryPage(lib);
+            await WriteLibraryPage(lib);
             Say(ct.IsCancellationRequested ? $"Durduruldu; {done} klasör işlendi."
                 : failed == 0 ? $"Bitti. {folders.Count} klasör yenilendi." + Warnings(svc) : $"Bitti, {failed} hata var; günlüğe bak.");
         }, cancellable: true, writes: true);
@@ -705,17 +779,20 @@ public partial class MainWindow : FluentWindow
         LibraryMenu.IsOpen = true;
     }
 
-    private void OpenLibraryPage_Click(object sender, RoutedEventArgs e)
+    private async void OpenLibraryPage_Click(object sender, RoutedEventArgs e)
     {
         var lib = LibraryRoot();
         if (!Directory.Exists(lib)) { Say("Kütüphane klasörü yok."); return; }
-        try
+        await Run("Kütüphane sayfası hazırlanıyor…", async _ =>
         {
             // rebuilt on the spot: it only reads the folders' sidecars, no network
-            if (Library.WritePage(lib) is { } page) Shell(page);
+            if (await Task.Run(() => Library.WritePage(lib)) is { } page)
+            {
+                Shell(page);
+                Say("Kütüphane sayfası tarayıcıda açıldı.");
+            }
             else Say("Kütüphanede Arşivci'nin düzenlediği klasör yok; önce Uygula.");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Say("Hata: " + ex.Message); }
+        });
     }
 
     private void OpenLibraryFolder_Click(object sender, RoutedEventArgs e)
@@ -818,7 +895,7 @@ public partial class MainWindow : FluentWindow
         TmdbBox.Focus();
     }
 
-    private void SettingsSave_Click(object sender, RoutedEventArgs e)
+    private async void SettingsSave_Click(object sender, RoutedEventArgs e)
     {
         var langs = SubtitleService.ParseLanguages(SubtitleLanguagesBox.Text);
         if (SubtitlesSwitch.IsChecked == true && (OpenSubtitlesBox.Password.Trim() == "" || langs.Count == 0))
@@ -842,9 +919,8 @@ public partial class MainWindow : FluentWindow
         var saved = TrySave();
         SettingsOverlay.Visibility = Visibility.Collapsed;
         // collection folders change the targets of matches made before
-        if (regroup)
-            foreach (var it in items.Where(i => i.Meta is not null && i.Status != Moved))
-                it.TargetPath = Organizer.Target(it, LibraryRoot(), settings.GroupCollections);
+        if (regroup && items.Any(i => i.Meta is not null && i.Status != Moved))
+            await Run("Hedef klasörler yeniden hesaplanıyor…", _ => Retarget());
         if (saved) Say("Ayarlar kaydedildi.");
     }
 
@@ -1096,7 +1172,9 @@ public partial class MainWindow : FluentWindow
         return true;
     }
 
-    private string LibraryRoot() => LibraryBox.Text.Trim() is { Length: > 0 } l ? l : SourceBox.Text.Trim();
+    /// In full, so the targets under it compare equal to the paths Tara found; "" when neither box is filled in.
+    private string LibraryRoot() =>
+        (LibraryBox.Text.Trim() is { Length: > 0 } l ? l : SourceBox.Text.Trim()) is { Length: > 0 } path ? Path.GetFullPath(path) : "";
 
     private void SavePaths()
     {
@@ -1242,6 +1320,7 @@ public partial class MainWindow : FluentWindow
         Dispatcher.InvokeAsync(() =>
         {
             uiQueued = 0;
+            if (copiesStale) UpdateCopyNotes();
             UpdateUi();
         }, System.Windows.Threading.DispatcherPriority.Background);
     }
@@ -1250,7 +1329,7 @@ public partial class MainWindow : FluentWindow
     {
         if (e.PropertyName == nameof(MediaItem.Include))
         {
-            UpdateCopyNotes();   // unticking one copy clears the other's note
+            copiesStale = true;   // unticking one copy clears the other's note
             ScheduleUi();
         }
         else if (e.PropertyName == nameof(MediaItem.Status)) ScheduleUi();

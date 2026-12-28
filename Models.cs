@@ -11,10 +11,10 @@ namespace ArchiveArchiver;
 
 public enum MediaKind { Movie, Series }
 
-/// One search hit from TMDb or OMDb; enough to show in a picker and to fetch full details later.
+/// One search hit from TMDb or OMDb; enough to show in a picker and to fetch full details later. Votes: TMDb only.
 public record Candidate(
     MediaKind Kind, string Title, string OriginalTitle, int? Year,
-    int? TmdbId, string? ImdbId, double Popularity, string? PosterThumb, string Overview)
+    int? TmdbId, string? ImdbId, double Popularity, string? PosterThumb, string Overview, int? Votes = null)
 {
     public string Display => Year is null ? Title : $"{Title} ({Year})";
 }
@@ -60,6 +60,8 @@ public class MediaItem : INotifyPropertyChanged
     public required string SourcePath { get; init; }
     /// What the file name says; the detail pane's "Film mi, dizi mi?" replaces it when the name was misread.
     public required ParsedName Parsed { get; set { Set(ref field, value); OnPropertyChanged(nameof(KindText)); OnPropertyChanged(nameof(Title)); } }
+    /// What the folder it sits in already says it is, when Arşivci made that folder: Eşleştir takes it without a search.
+    public Candidate? Known { get; set; }
     public long Size { get; init; }
     /// The subtitle files that go along, found by Uygula before the first file moves.
     public List<string>? Subtitles { get; set; }
@@ -67,9 +69,10 @@ public class MediaItem : INotifyPropertyChanged
     public string FileName => Path.GetFileName(SourcePath);
     public string SizeText => Organizer.FormatSize(Size);
     public MediaKind Kind => Parsed.IsEpisode ? MediaKind.Series : MediaKind.Movie;
-    public string KindText => Parsed.IsEpisode ? $"Dizi · S{Parsed.Season:00}E{Parsed.Episode:00}" : "Film";
-    // Episodes of the same show share one match.
-    public string GroupKey => Kind == MediaKind.Series ? "tv:" + Parsed.Title.ToLowerInvariant() : "movie:" + SourcePath;
+    public string KindText => !Parsed.IsEpisode ? "Film" : $"Dizi · S{Parsed.Season:00}" + (Parsed.Episode is int e ? $"E{e:00}" : "");
+    // Episodes of the same show share one match. The year tells namesakes apart (Battlestar Galactica 1978 and 2003).
+    public string GroupKey => Kind == MediaKind.Movie ? "movie:" + SourcePath
+        : Known is { } k ? $"tv#{k.TmdbId}/{k.ImdbId}" : $"tv:{Parsed.Title.ToLowerInvariant()}|{Parsed.Year}";
 
     public List<Candidate> Candidates { get; set => Set(ref field, value); } = [];
     public Meta? Meta { get; set { Set(ref field, value); OnPropertyChanged(nameof(MatchText)); OnPropertyChanged(nameof(Title)); OnPropertyChanged(nameof(PosterThumb)); OnPropertyChanged(nameof(PosterLarge)); } }
@@ -89,6 +92,8 @@ public class MediaItem : INotifyPropertyChanged
     public string Title => Meta?.Display ?? Parsed.Title;
     public string TargetPath { get; set => Set(ref field, value); } = "";
     public string Status { get; set { Set(ref field, value); OnPropertyChanged(nameof(Tone)); } } = "Bekliyor";
+    /// The match needs no "Kontrol et"; kept so the status can be worked out again when only the target folder changes.
+    public bool Sure { get; set; }
     public string Tone => ToneOf(Status);
     public bool Include { get; set => Set(ref field, value); } = true;
     /// Something to look at besides the match: "Kütüphanede zaten var: Film.2160p.mkv (4K · HDR10 · 52,30 GB)".

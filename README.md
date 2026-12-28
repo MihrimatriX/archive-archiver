@@ -46,12 +46,13 @@ Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`
 
 ## Özellikler
 
-- **Dosya adını anlar.** `1080p`, `BluRay`, `x265`, `WEB-DL`, `TR Dublaj` gibi etiketleri atar; yılı ve bölüm bilgisini çıkarır: `S01E02`, `1x02`, `1. Sezon 3. Bölüm`, `S01B03`. Dosyanın adı sadece `S01E01.mkv` ya da `3. Bölüm.mp4` ise dizi adını ve sezonu üst klasörden (`Breaking Bad\Season 1\`, `Gibi 2. Sezon\`) alır.
+- **Dosya adını anlar.** `1080p`, `BluRay`, `x265`, `WEB-DL`, `TR Dublaj` gibi etiketleri atar; yılı ve bölüm bilgisini çıkarır: `S01E02`, `1x02`, `1. Sezon 3. Bölüm`, `S01B03`. Dosyanın adı sadece `S01E01.mkv` ya da `3. Bölüm.mp4` ise dizi adını ve sezonu üst klasörden (`Breaking Bad\Season 1\`, `Gibi 2. Sezon\`) alır; sezon klasöründe `03.mkv` ya da `Bölüm 3.mp4` bile yeter. `film.mkv` gibi bir şey söylemeyen adlarda filmin adını klasörden okur.
 - **Yanlış okursa düzeltirsin.** Sağ paneldeki **Film mi, dizi mi?** bölümünde dosyanın film mi dizi mi olduğunu, sezonunu ve bölümünü değiştirebilirsin. Adında sezon yazmayan bölümlerde (`Kurtlar Vadisi 12. Bölüm`) 1. sezon varsayılır ve dosya **Kontrol et** ile işaretlenir.
-- **Doğru eşleşmeyi seçer.** Başlık benzerliğine, yıla ve popülerliğe bakar: `12 Monkeys` dosyası 2026 yapımı bir kısa filmle değil, 1995 filmiyle eşleşir. Yanlış eşleşen bir dosyayı sağ panelden arayıp düzeltebilirsin; düzeltme dizinin tüm bölümlerine uygulanır.
+- **Doğru eşleşmeyi seçer.** Başlık benzerliğine, yıla ve popülerliğe bakar: `12 Monkeys` dosyası 2026 yapımı bir kısa filmle değil, 1995 filmiyle eşleşir. Yanlış eşleşen bir dosyayı sağ panelden arayıp düzeltebilirsin; düzeltme dizinin tüm bölümlerine uygulanır. Aynı adlı iki diziyi dosya adındaki yıldan ayırır.
+- **Düzeltmeni unutmaz.** Kütüphaneyi yeniden taradığında, Arşivci'nin düzenlediği bir klasördeki dosyanın ne olduğunu klasörün kendi kaydından okur; elle düzelttiğin bir film eski yanlış yerine dönmez.
 - **Adım adım yönlendirir.** Üstteki *1 Tara › 2 Eşleştir › 3 Uygula* çubuğu nerede olduğunu gösterir; mavi düğme hep sıradaki adımı yapar. Klasörü pencereye sürükleyip bırakmak da kaynak olarak seçip tarar.
 - **Filtreler.** Listenin üstündeki çipler *Kontrol et*, *Kopya*, *Bulunamadı*, *Hata*, *Dahil değil* ve *Taşındı* dosyaları sayılarıyla ayırır; arama kutusu ada göre süzer. *Hepsini dahil et* görünen dosyaları tek seferde işaretler.
-- **Emin olmadığını söyler.** Yıl tutmuyorsa (`Dune 1984` → 2021 yapımı) ya da başlık tam uymuyorsa dosya sarı **Kontrol et** ile işaretlenir; yalnızca bunlara bir göz atman yeter.
+- **Emin olmadığını söyler.** Yıl tutmuyorsa (`Dune 1984` → 2021 yapımı), başlık tam uymuyorsa ya da aynı adda bilinen birden çok yapım varsa (`Dune.mkv`: 1984 mü, 2021 mi?) dosya sarı **Kontrol et** ile işaretlenir; yalnızca bunlara bir göz atman yeter. Sarı eşleşme doğruysa sağ paneldeki listeden onu seç, işareti kalkar. *Uygula* onayı, kalan sarı dosyaların sayısını da söyler.
 - **Önce önizleme.** *Uygula*'ya basana kadar hiçbir dosya taşınmaz.
   - **Izgara** görünümünde her dosya, oluşturulacak klasör ikonuyla görünür.
   - **Liste** görünümünde her dosyanın tam hedef yolu görünür.
@@ -79,7 +80,7 @@ Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`
   - `kapak-bluray.jpg`: Blu-ray kutusu, 269 × 148 mm, mavi "BLU-RAY DISC" şeridiyle
 
   Format şeridi ön yüzün üstünde durur, format adı sırtın tepesinde de yazar (resmi logolar değil, düz yazı). Ön yüzde yüksek çözünürlüklü afiş, sırtta logo ve yıl (dizide sezon), arkada arka plan görseli, slogan, konu, üç sahne, künye, teknik rozetler ve puanlar bulunur. Hazır taranmış kapak sunan ücretsiz bir servis olmadığı için kapak TMDb, OMDb ve Fanart.tv'den gelen görsel ve bilgilerle çizilir.
-- **Kütüphane sayfası.** Kütüphanenin köküne `Kütüphane.html` yazar: bütün film ve diziler afişleriyle, puan ve rozetleriyle; ada, oyuncuya göre arama, tür ve koleksiyon filtresi, son eklenen / ad / yıl / puan / boyut sıralaması ve "izlendi" işareti (tarayıcıda saklanır). İnternetsiz, NAS'tan ya da diskten açılır. *Kütüphane* menüsündeki **Kütüphane sayfasını aç** ile de açılır.
+- **Kütüphane sayfası.** Kütüphanenin köküne `Kütüphane.html` yazar: bütün film ve diziler afişleriyle, puan ve rozetleriyle; ada, oyuncuya ve yönetmene göre arama, tür ve koleksiyon filtresi, son eklenen / ad / yıl / puan / boyut sıralaması ve "izlendi" işareti (tarayıcıda saklanır). İnternetsiz, NAS'tan ya da diskten açılır. *Kütüphane* menüsündeki **Kütüphane sayfasını aç** ile de açılır.
 - **Koleksiyon klasörleri (isteğe bağlı).** Açıksa bir TMDb koleksiyonuna ait filmler ortak, afiş ikonlu bir klasöre girer: `Yüzüklerin Efendisi Serisi\The Lord of the Rings - The Fellowship of the Ring (2001)\`.
 - **Eksik altyazı (isteğe bağlı).** Açıksa Uygula, seçtiğin dilde (ör. `tr, en`) altyazısı olmayan videolar için OpenSubtitles'tan bir altyazı indirir ve `Film.tr.srt` olarak videonun yanına koyar. Önce dosya özeti tutan, yani tam o sürüme göre zamanlanmış altyazıyı seçer; makine çevirilerini almaz. Gömülü altyazılar da sayılır, etiketsiz bir `Film.srt` varsa dokunmaz. İndirilenler *Geri al* ile silinir.
 - **Disk hazırla.** Bir klasörü CD/DVD/Blu-ray'e hazırlar (ayrıntılar aşağıda).
@@ -89,14 +90,14 @@ Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`
 1. **İndir ve çalıştır.** Exe imzasız olduğu için Windows "bilgisayarınızı korudu" uyarısı verebilir: **Ek bilgi → Yine de çalıştır**.
 2. **Ayarlar**'dan API anahtarlarını gir (aşağıdaki tabloya bak). Her anahtarın yanındaki **Test et**, o anahtarla örnek bir film çeker ve çalışıp çalışmadığını hemen altına yazar; *Kaydet*'e basmadan da dener.
 3. **Kaynak** olarak dağınık dosyaların olduğu klasörü, **Kütüphane** olarak düzenli arşivin gideceği klasörü seç. Kütüphane boş bırakılırsa kaynak klasörün içi düzenlenir.
-4. **1 Tara** (F5): videoları bulur. Klasörü pencereye sürüklemek de aynı işi yapar. Gizli/sistem dosyaları ve 300 MB'tan küçük `sample` dosyaları atlanır.
+4. **1 Tara** (F5): videoları bulur. Klasörü pencereye sürüklemek de aynı işi yapar. Gizli/sistem dosyaları ve 300 MB'tan küçük `sample` dosyaları atlanır. Klasör hâlinde kopyalanmış Blu-ray ve DVD'ler (`BDMV`, `VIDEO_TS`) olduğu gibi bırakılır; dosyaları ayrılırsa oynamazlar.
 5. **2 Eşleştir** (F6): bilgileri getirir ve kartlarda klasör ikonlarını gösterir.
    - Yanlış eşleşen bir dosyayı seçip sağ panelden düzelt.
    - Taşınmasını istemediklerinin işaretini kaldır (seçiliyken Boşluk tuşu da olur).
    - Sarı **Kontrol et** ve **Kopya** çipleriyle yalnızca bakman gerekenleri listele.
    - Hedef yollarını görmek için sağ üstten **Liste** görünümüne geçebilirsin.
 6. **3 Uygula** (Ctrl+Enter): onay verdiğinde dosyaları taşır, afişleri indirir; ikonları, `Bilgi.html` sayfalarını, DVD/Blu-ray kapaklarını ve `Kütüphane.html`'i oluşturur. Taşıma sürerken **Durdur** (Esc) sıradaki dosyaya geçmeden durur.
-7. **Kütüphane › Son Uygula'yı geri al**: kütüphanedeki son Uygula'yı geri alır; dosyalar eski yerine döner, indirilen altyazılar ve boşalan klasörler silinir. Eski yerinde aynı adlı dosya varsa o dosyaya dokunulmaz. Bir dosya geri taşınamazsa (oynatıcıda açık, eski sürücü takılı değil) ötekiler yine döner; *Geri al* bir sonraki seferde yalnızca kalanları dener.
+7. **Kütüphane › Son Uygula'yı geri al**: kütüphanedeki son Uygula'yı geri alır; dosyalar eski yerine döner, indirilen altyazılar ve boşalan klasörler silinir. Eski yerinde aynı adlı dosya varsa o dosyaya dokunulmaz. Bir dosya geri taşınamazsa (oynatıcıda açık, eski sürücü takılı değil) ötekiler yine döner; *Geri al* bir sonraki seferde yalnızca kalanları dener. Uzun sürerse **Durdur**'a basabilirsin, kalanlar sonra geri alınır. Harici diskin harfi değiştiyse dosyaları yeni harfinde bulur; hiçbir dosya geri dönemezse geri alma hakkın durur.
 
 Kısayollar: F5 tara · F6 eşleştir · Ctrl+Enter sıradaki adım · Ctrl+F filtrele · Boşluk dahil et/çıkar · Ctrl+L günlük · Ctrl+, ayarlar · Esc durdur/kapat.
 
@@ -133,7 +134,7 @@ Diske klasörün **kendisini değil, içindekileri** kök dizine yaz.
 
 - **Klasörler "salt okunur" görünüyor.** Windows özel klasör ikonunu ancak bu işaretle gösterir. İçindeki dosyalar etkilenmez.
 - **Kayıt dosyası:** `_arsivci_kayit.txt` her satırda `tarih ⇥ nereden ⇥ nereye` tutar; indirilen altyazılar `#made ⇥ yol` satırıyla yazılır. *Geri al* da buradan okur, ama kayıtta ne yazarsa yazsın yalnızca bu kütüphanenin içindeki video ve altyazılara dokunur.
-- **`.arsivci.json`:** her film/dizi klasöründeki gizli dosya; TMDb kimliğini, bilgileri ve rozetleri tutar. *İkonları yenile* ve `Kütüphane.html` bundan okur, API'ye tekrar sormaz. Eski sürümlerin klasörleri ilk yenilemede bu dosyayı alır.
+- **`.arsivci.json`:** her film/dizi klasöründeki gizli dosya; TMDb kimliğini, bilgileri ve rozetleri tutar. *Eşleştir* düzenlenmiş dosyaların ne olduğunu, *İkonları yenile* ve `Kütüphane.html` de bilgileri bundan okur. Eski sürümlerin klasörleri ilk yenilemede bu dosyayı alır.
 - **Aynı anda tek pencere açılır.** İki pencere aynı ayarları paylaşıp aynı dosyaları taşımaya çalışabilirdi.
 - **Beklenmeyen hatalar** `%APPDATA%\ArchiveArchiver\hata.txt` dosyasına yazılır. Dosya bilgisayarında kalır; hata bildirirken eklersen önce içindeki klasör ve dosya adlarına bak.
 - **Exe'yi doğrulama:** v1.5.0'dan itibaren her exe'nin bu depoda derlendiğini gösteren imzalı bir kaydı var: `gh attestation verify Arsivci-1.5.0-win-x64.exe --repo MihrimatriX/archive-archiver`. Güvenlik açığı bildirmek için: [SECURITY.md](SECURITY.md).

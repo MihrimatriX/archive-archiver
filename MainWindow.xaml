@@ -593,7 +593,7 @@
                                 </WrapPanel>
 
                                 <TextBlock Text="Eşleşme yanlış mı?" FontWeight="SemiBold" Margin="0,12,0,0" />
-                                <TextBlock Text="Adı (istersen yılıyla) yazıp ara, sonra listeden doğrusunu seç. Dizide bütün bölümlere uygulanır."
+                                <TextBlock Text="Adı (istersen yılıyla) yazıp ara, sonra listeden doğrusunu seç. Dizide bütün bölümlere uygulanır. Sarı bir eşleşme doğruysa listeden onu seç, işareti kalkar."
                                            Margin="0,2,0,8" Style="{StaticResource Hint}" />
                                 <DockPanel>
                                     <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Content="Ara" Icon="{ui:SymbolIcon Search24}" Click="Search_Click" />

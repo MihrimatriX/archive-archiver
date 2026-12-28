@@ -27,9 +27,16 @@ public static class Matcher
     /// Whether the automatic pick can be trusted, or the file should be flagged "Kontrol et" for the user to look at.
     /// Flagged files still move on Apply; this only decides which ones the user is asked to check.
     /// Trusted: the year doesn't contradict it, and title + year say "same film" at least as loudly as an exact title
-    /// alone ("Inception.mkv" -> Inception; "Amelie 2001" -> Le Fabuleux Destin d'Amélie Poulain, 2001).
-    public static bool Confident(Candidate c, ParsedName p) =>
-        YearScore(c, p) >= 0 && TitleScore(c, p) + YearScore(c, p) >= 3;
+    /// alone ("Inception.mkv" -> Inception; "Amelie 2001" -> Le Fabuleux Destin d'Amélie Poulain, 2001), and no rival in all.
+    public static bool Confident(Candidate c, ParsedName p, IEnumerable<Candidate>? all = null) =>
+        YearScore(c, p) >= 0 && TitleScore(c, p) + YearScore(c, p) >= 3 && all?.Any(o => !ReferenceEquals(o, c) && Rival(o, c, p)) != true;
+
+    /// The name fits this one just as well ("Dune.mkv": 1984 or 2021?), and it is known widely enough to be the one meant:
+    /// a twentieth of the pick's votes on TMDb, or half its popularity (a remake just out has few votes yet). TMDb lists a
+    /// dozen unheard-of shorts under most titles; those don't count. OMDb has no such numbers: there any namesake does.
+    private static bool Rival(Candidate other, Candidate pick, ParsedName p) =>
+        TitleScore(other, p) >= TitleScore(pick, p) && YearScore(other, p) >= YearScore(pick, p)
+        && (other.Votes is null || pick.Votes is null || other.Votes * 20 >= pick.Votes || other.Popularity * 2 >= pick.Popularity);
 
     /// "300: Rise of an Empire" == "300 rise of an empire", "Süper" == "super", "ı" == "i".
     public static string Norm(string s)

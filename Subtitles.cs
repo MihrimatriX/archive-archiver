@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace ArchiveArchiver;
 
-/// Out of downloads for today (or the key was refused): the rest of the run skips subtitles.
+/// Out of downloads for today, the key was refused, or OpenSubtitles keeps saying "too fast": the rest of the run skips subtitles.
 public class SubtitleStopException(string message) : InvalidOperationException(message);
 
 /// Finds and downloads a missing subtitle from OpenSubtitles.com (REST API v1) for a video Arşivci just moved.
@@ -41,11 +41,12 @@ public class SubtitleService(string apiKey, IReadOnlyList<string> languages)
         var q = new SortedDictionary<string, string>(StringComparer.Ordinal) { ["languages"] = string.Join(",", languages.Order()) };
         if (m.Kind == MediaKind.Series && parsed.IsEpisode)
         {
+            if (parsed.Episode is null) return null;   // nobody knows which episode it is
             if (m.TmdbId is int tv) q["parent_tmdb_id"] = tv.ToString(CultureInfo.InvariantCulture);
             else if (ImdbNumber(m.ImdbId) is { } pi) q["parent_imdb_id"] = pi;
             else return null;
             q["season_number"] = parsed.Season!.Value.ToString(CultureInfo.InvariantCulture);
-            q["episode_number"] = parsed.Episode!.Value.ToString(CultureInfo.InvariantCulture);
+            q["episode_number"] = parsed.Episode.Value.ToString(CultureInfo.InvariantCulture);
         }
         else if (ImdbNumber(m.ImdbId) is { } imdb) q["imdb_id"] = imdb;
         else if (m.TmdbId is int tmdb) q["tmdb_id"] = tmdb.ToString(CultureInfo.InvariantCulture);
@@ -54,13 +55,12 @@ public class SubtitleService(string apiKey, IReadOnlyList<string> languages)
 
         // The API wants its parameters sorted and lower-case; otherwise it answers with a redirect to that form.
         var url = "subtitles?" + string.Join("&", q.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value.ToLowerInvariant()).Replace("%2C", ",")}"));
-        using var res = await Send(new HttpRequestMessage(HttpMethod.Get, url), ct);
+        using var res = await Send(() => new HttpRequestMessage(HttpMethod.Get, url), ct);
         if (!res.IsSuccessStatusCode) return null;
         using var doc = await JsonDocument.ParseAsync(await res.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
         if (Pick(doc.RootElement, languages) is not var (fileId, lang) || present.Contains(lang)) return null;
 
-        using var dl = new HttpRequestMessage(HttpMethod.Post, "download") { Content = JsonContent.Create(new { file_id = fileId }) };
-        using var link = await Send(dl, ct);
+        using var link = await Send(() => new HttpRequestMessage(HttpMethod.Post, "download") { Content = JsonContent.Create(new { file_id = fileId }) }, ct);
         if (!link.IsSuccessStatusCode) return null;
         using var info = await JsonDocument.ParseAsync(await link.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
         if (!info.RootElement.TryGetProperty("link", out var l) || MetadataService.Web(l.GetString()) is not { } fileUrl) return null;
@@ -101,21 +101,41 @@ public class SubtitleService(string apiKey, IReadOnlyList<string> languages)
             ? (fid, best.Lang) : null;
     }
 
-    private async Task<HttpResponseMessage> Send(HttpRequestMessage req, CancellationToken ct)
+    /// 429 is "too fast", not "no more today" (that is 406): wait and ask again, with a new message, as one can't be sent twice.
+    private async Task<HttpResponseMessage> Send(Func<HttpRequestMessage> request, CancellationToken ct)
     {
-        req.Headers.Add("Api-Key", apiKey);
-        var res = await Http.SendAsync(req, ct);
-        switch (res.StatusCode)
+        for (var attempt = 0; ; attempt++)
         {
-            case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
+            using var req = request();
+            req.Headers.Add("Api-Key", apiKey);
+            var res = await Http.SendAsync(req, ct);
+            if (res.IsSuccessStatusCode) return res;
+            if (res.StatusCode == HttpStatusCode.TooManyRequests && attempt < 4)
+            {
+                var wait = MetadataService.RetryWait(res, attempt);
                 res.Dispose();
-                throw new SubtitleStopException("OpenSubtitles anahtarı geçersiz");
-            case HttpStatusCode.NotAcceptable or HttpStatusCode.TooManyRequests:   // daily download quota used up
-                var msg = await res.Content.ReadAsStringAsync(ct);
-                res.Dispose();
-                throw new SubtitleStopException("OpenSubtitles günlük indirme hakkı doldu" + (Message(msg) is { } m ? $" ({m})" : ""));
-            default:
-                return res;
+                await Task.Delay(wait, ct);
+                continue;
+            }
+            var code = (int)res.StatusCode;
+            switch (res.StatusCode)
+            {
+                case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
+                    res.Dispose();
+                    throw new SubtitleStopException("OpenSubtitles anahtarı geçersiz");
+                case HttpStatusCode.NotAcceptable:   // daily download quota used up
+                    var msg = await res.Content.ReadAsStringAsync(ct);
+                    res.Dispose();
+                    throw new SubtitleStopException("OpenSubtitles günlük indirme hakkı doldu" + (Message(msg) is { } m ? $" ({m})" : ""));
+                case HttpStatusCode.TooManyRequests:
+                    res.Dispose();
+                    throw new SubtitleStopException("OpenSubtitles çok sık istek geldiğini söylüyor ve beklemek yetmedi; biraz sonra yeniden dene");
+                case >= HttpStatusCode.InternalServerError:
+                    res.Dispose();
+                    throw new HttpRequestException($"OpenSubtitles şu anda yanıt vermiyor (HTTP {code})");
+                default:
+                    return res;
+            }
         }
     }
 
@@ -152,7 +172,7 @@ public class SubtitleService(string apiKey, IReadOnlyList<string> languages)
     {
         if (key == "") throw new InvalidOperationException("önce anahtarı yaz");
         var svc = new SubtitleService(key, ["en"]);
-        using var res = await svc.Send(new HttpRequestMessage(HttpMethod.Get, "subtitles?imdb_id=1375666&languages=tr"), CancellationToken.None);
+        using var res = await svc.Send(() => new HttpRequestMessage(HttpMethod.Get, "subtitles?imdb_id=1375666&languages=tr"), CancellationToken.None);
         if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"OpenSubtitles {(int)res.StatusCode} döndürdü");
         using var doc = await JsonDocument.ParseAsync(await res.Content.ReadAsStreamAsync());
         var n = doc.RootElement.TryGetProperty("total_count", out var c) && c.TryGetInt32(out var t) ? t : 0;

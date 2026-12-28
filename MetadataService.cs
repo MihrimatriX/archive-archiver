@@ -63,7 +63,8 @@ public class MetadataService(Settings s)
             null,
             x.TryGetProperty("popularity", out var p) ? p.GetDouble() : 0,
             Str(x, "poster_path") is { Length: > 0 } pp ? Img + "w185" + pp : null,
-            Str(x, "overview"))).ToList();
+            Str(x, "overview"),
+            x.TryGetProperty("vote_count", out var vc) && vc.TryGetInt32(out var votes) ? votes : 0)).ToList();
     }
 
     private async Task<List<Candidate>> SearchOmdb(MediaKind kind, string title, int? year)
@@ -79,14 +80,18 @@ public class MetadataService(Settings s)
 
     // ---------- details ----------
 
-    public async Task<Meta> Details(Candidate c)
+    /// Whether the keys at hand can look this record up by its id.
+    public bool Knows(Candidate c) => (c.TmdbId is not null && s.TmdbKey != "") || (c.ImdbId is { Length: > 0 } && s.OmdbKey != "");
+
+    /// Everything about one title. Null when TMDb no longer has the record (it deletes duplicates now and then).
+    public async Task<Meta?> Details(Candidate c)
     {
         var m = new Meta
         {
             Kind = c.Kind, Title = c.Title, OriginalTitle = c.OriginalTitle, Year = c.Year,
             Overview = c.Overview, TmdbId = c.TmdbId, ImdbId = c.ImdbId,
         };
-        if (c.TmdbId is int id && s.TmdbKey != "") await FillTmdb(m, id);
+        if (c.TmdbId is int id && s.TmdbKey != "" && !await FillTmdb(m, id)) return null;
         // Both only need the ids TMDb just filled in, so they run side by side; each locks m while writing.
         await Task.WhenAll(
             m.ImdbId is { Length: > 0 } && s.OmdbKey != "" ? Optional("OMDb", () => FillOmdb(m)) : Task.CompletedTask,
@@ -139,13 +144,13 @@ public class MetadataService(Settings s)
         }
     }
 
-    private async Task FillTmdb(Meta m, int id)
+    private async Task<bool> FillTmdb(Meta m, int id)
     {
         var tv = m.Kind == MediaKind.Series;
         var path = (tv ? "tv/" : "movie/") + id;
         var lang2 = s.Language[..2];
         var r = await Tmdb(path, $"&append_to_response=external_ids,credits,images,translations&include_image_language={lang2},en,null");
-        if (r is not { } x) return;
+        if (r is not { } x) return false;
 
         m.Title = Str(x, tv ? "name" : "title") is { Length: > 0 } t ? t : m.Title;
         m.OriginalTitle = Str(x, tv ? "original_name" : "original_title");
@@ -202,6 +207,7 @@ public class MetadataService(Settings s)
         // No Turkish overview on TMDb yet -> fall back to English rather than leave it empty.
         if (m.Overview == "" && !s.Language.StartsWith("en"))
             if (await Tmdb(path, "", "en-US") is { } en) m.Overview = Str(en, "overview");
+        return true;
     }
 
     private async Task FillOmdb(Meta m)
@@ -318,6 +324,17 @@ public class MetadataService(Settings s)
 
     private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(30);
 
+    /// How long to wait before asking again: what the server says, else 2, 4, 8, 16 seconds.
+    internal static TimeSpan RetryWait(HttpResponseMessage res, int attempt)
+    {
+        var wait = res.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(2 << attempt);
+        return wait < MaxWait ? wait : MaxWait;   // a server asking for an hour must not freeze the window that long
+    }
+
+    /// What an answer other than 200 means: true = no data for this title (404, or a question the server can't read), which
+    /// is not an error. Anything else is trouble on the way there, and must not look like "Bulunamadı".
+    internal static bool NoData(HttpStatusCode code) => code is HttpStatusCode.NotFound or HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity;
+
     private static async Task<JsonElement?> Get(string url, string? bearer = null)
     {
         for (var attempt = 0; ; attempt++)
@@ -326,17 +343,19 @@ public class MetadataService(Settings s)
             if (bearer is not null) req.Headers.Authorization = new("Bearer", bearer);
             using var res = await Http.SendAsync(req);
 
-            if (res.StatusCode == HttpStatusCode.TooManyRequests && attempt < 4)
+            // too fast: up to four more tries. The server's own trouble is often over a moment later: one more.
+            if (attempt < (res.StatusCode == HttpStatusCode.TooManyRequests ? 4 : (int)res.StatusCode >= 500 ? 1 : 0))
             {
-                var wait = res.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(2 << attempt);
-                await Task.Delay(wait < MaxWait ? wait : MaxWait);   // a server asking for an hour must not freeze the window that long
+                await Task.Delay(RetryWait(res, attempt));
                 continue;
             }
             if (res.StatusCode == HttpStatusCode.Unauthorized)
                 throw new InvalidOperationException(req.RequestUri!.Host.Contains("omdb")
                     ? "anahtar geçersiz ya da henüz etkinleştirilmemiş (OMDb e-postasındaki linke tıkla)"
                     : $"{req.RequestUri.Host}: API anahtarı geçersiz");
-            if (!res.IsSuccessStatusCode) return null;   // 404 = no data for this title, not an error
+            if (NoData(res.StatusCode)) return null;
+            if (!res.IsSuccessStatusCode)
+                throw new HttpRequestException($"{(req.RequestUri!.Host.Contains("themoviedb") ? "TMDb" : "sunucu")} şu anda yanıt vermiyor (HTTP {(int)res.StatusCode}), biraz sonra yeniden dene");
 
             using var doc = await JsonDocument.ParseAsync(await res.Content.ReadAsStreamAsync());
             return doc.RootElement.Clone();

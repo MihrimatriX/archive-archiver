@@ -22,6 +22,15 @@ public static class Organizer
     public static bool IsVideo(string path) => VideoExt.Contains(Path.GetExtension(path));
     public static bool IsSubtitle(string path) => SubExt.Contains(Path.GetExtension(path));
 
+    /// The disc folder a file belongs to ("Film" for "Film\BDMV\STREAM\00001.m2ts"), or null. Tara leaves those alone: a
+    /// Blu-ray or DVD copied as folders is dozens of streams that only play together.
+    public static string? DiscFolder(string path)
+    {
+        for (var d = Path.GetDirectoryName(path); d is not null; d = Path.GetDirectoryName(d))
+            if (Path.GetFileName(d).ToUpperInvariant() is "BDMV" or "VIDEO_TS") return Path.GetDirectoryName(d);
+        return null;
+    }
+
     // ---------- paths ----------
 
     public static string Safe(string name)
@@ -229,40 +238,87 @@ public static class Organizer
     /// Gives up on the files a run's undo couldn't move back, so Geri al reaches the run before it.
     public static void Forget(string logFile, string id) => File.AppendAllText(logFile, $"#undone\t{id}{Environment.NewLine}");
 
-    /// Skipped: never going back (not this library's, gone, or the old place is taken). Failed: may work next time (open in
-    /// a player, the old drive not plugged in); Geri al offers these again. Leftover: folders that couldn't be cleaned up.
-    public record UndoResult(List<string> Skipped, List<(string File, string Why)> Failed, List<string> Leftover);
+    /// Back: moved back, by where they were in the library. Skipped: not this library's, gone, or the old place is taken.
+    /// Failed: may work next time (open in a player, the old drive not plugged in); Geri al offers these again. Leftover:
+    /// folders that couldn't be cleaned up. Stopped: the user pressed Durdur; the rest can go back next time.
+    public record UndoResult(List<string> Back, List<string> Skipped, List<(string File, string Why)> Failed, List<string> Leftover, bool Stopped);
+
+    private static bool Inside(string path, string library) => Path.IsPathFullyQualified(path)
+        && Path.GetFullPath(path).StartsWith(Path.GetFullPath(library).TrimEnd('\\') + '\\', StringComparison.OrdinalIgnoreCase);
+
+    /// Where a file in the log is now. The log has full paths, so when the external drive got another letter, or the library
+    /// was moved as a whole, they name a place that is gone: the same folders and file are then looked for under this library
+    /// ("E:\Arşiv\Dune (1984)\Dune.mkv" -> "F:\Arşiv\Dune (1984)\Dune.mkv"). The path itself when there is no such file.
+    internal static string Here(string path, string library)
+    {
+        if (!Path.IsPathFullyQualified(path) || Inside(path, library) || File.Exists(path)) return path;
+        var root = Path.GetFullPath(library).TrimEnd('\\') + '\\';
+        var parts = Path.GetFullPath(path).Split('\\');
+        for (var i = 1; i < parts.Length - 1; i++)   // at least one folder has to fit: a file name alone proves nothing
+            if (root + string.Join('\\', parts[i..]) is var here && Inside(here, library) && File.Exists(here)) return here;
+        return path;
+    }
+
+    /// Where it goes back to. Only another drive letter, and the old place was on that drive too: it is on the new letter now.
+    private static string OldPlace(string from, string logged, string here)
+    {
+        string old = Path.GetPathRoot(logged) ?? "", now = Path.GetPathRoot(here) ?? "";
+        return old.EndsWith('\\') && now.EndsWith('\\') && !old.Equals(now, StringComparison.OrdinalIgnoreCase)
+            && logged[old.Length..].Equals(here[now.Length..], StringComparison.OrdinalIgnoreCase)
+            && from.StartsWith(old, StringComparison.OrdinalIgnoreCase) ? now + from[old.Length..] : from;
+    }
+
+    private sealed class Relay(Action<long> report) : IProgress<long>
+    {
+        public void Report(long value) => report(value);
+    }
 
     /// Moves a run's files back. The log is a plain text file in a folder that may be shared or come from someone else, so
     /// it is not trusted: only videos and subtitles inside this library are moved, only subtitles inside it are deleted.
     /// Never overwrites: a file whose old place is taken (or that is gone) stays put. One file's trouble never stops the
     /// others. Folders under the library left without videos lose what Decorate made, then go if empty.
+    /// The run stays undoable until a file went back and none is left to retry: a run whose files are all skipped (the drive
+    /// that isn't there) is not used up. progress: bytes moved back so far, and in all.
     public static async Task<UndoResult> Undo(string logFile, string library, string id, List<(string From, string To)> moves,
-                                                IEnumerable<string>? created = null)
+                                                IEnumerable<string>? created = null, IProgress<(long Done, long Total)>? progress = null, CancellationToken ct = default)
     {
         File.AppendAllText(logFile, $"#undo\t{id}{Environment.NewLine}");
-        List<string> skipped = [], leftover = [];
+        List<string> back = [], skipped = [], leftover = [];
         var failed = new List<(string, string)>();
         var lib = Path.GetFullPath(library).TrimEnd('\\');
         var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        bool Inside(string path) => Path.IsPathFullyQualified(path) && Path.GetFullPath(path).StartsWith(lib + '\\', StringComparison.OrdinalIgnoreCase);
         static bool Media(string path) => IsVideo(path) || IsSubtitle(path);
-        // what the run downloaded (subtitles) goes first, so its folder can empty out below
-        foreach (var f in created ?? [])
+        var (plan, made) = await Task.Run(() => (moves.Select(m =>
         {
-            if (!Inside(f) || !IsSubtitle(f)) { skipped.Add(f); continue; }
+            var to = Here(m.To, library);
+            return (Logged: m, From: OldPlace(m.From, m.To, to), To: to, Size: File.Exists(to) ? new FileInfo(to).Length : 0);
+        }).ToList(), (created ?? []).Select(f => Here(f, library)).ToList()));
+        long done = 0, total = plan.Sum(p => p.Size);
+        progress?.Report((0, total));
+
+        // what the run downloaded (subtitles) goes first, so its folder can empty out below
+        foreach (var f in made)
+        {
+            if (!Inside(f, lib) || !IsSubtitle(f)) { skipped.Add(f); continue; }
             try { if (File.Exists(f)) { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); } }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { skipped.Add(f); }
         }
-        foreach (var (from, to) in moves)
+        var stopped = false;
+        foreach (var (logged, from, to, size) in plan)
         {
-            if (!Inside(to) || !Media(to) || !Path.IsPathFullyQualified(from) || !Media(from) || !File.Exists(to) || File.Exists(from)) { skipped.Add(to); continue; }
+            if (ct.IsCancellationRequested) { stopped = true; break; }
+            var before = done;
+            done += size;
+            if (!Inside(to, lib) || !Media(to) || !Path.IsPathFullyQualified(from) || !Media(from) || !File.Exists(to) || File.Exists(from)) { skipped.Add(to); continue; }
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(from)!);
-                await FileMover.Move(to, from);
-                File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm}\t{to}\t{from}{Environment.NewLine}");
+                await FileMover.Move(to, from, progress: progress is null ? null : new Relay(b => progress.Report((before + b, total))), ct: ct);
+                // the paths as the run logged them, even if the drive's letter is another one now: that is how LastRun pairs the two
+                File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm}\t{logged.To}\t{logged.From}{Environment.NewLine}");
+                back.Add(to);
             }
+            catch (OperationCanceledException) { stopped = true; break; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { failed.Add((to, e.Message)); continue; }
             // the season folder and its show folder, up to (not including) the library
             for (var d = Path.GetDirectoryName(Path.GetFullPath(to)); d is not null && d.Length > lib.Length
@@ -284,8 +340,8 @@ public static class Organizer
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { leftover.Add(d); }
         }
-        if (failed.Count == 0) Forget(logFile, id);
-        return new(skipped, failed, leftover);
+        if (!stopped && failed.Count == 0 && back.Count > 0) Forget(logFile, id);
+        return new(back, skipped, failed, leftover, stopped);
     }
 
     /// The info file Decorate wrote: Bilgi.html, or Bilgi.txt from before it. Null in folders Arşivci didn't make.
@@ -294,7 +350,7 @@ public static class Organizer
 
     /// The TMDb link in an info file ("https://www.themoviedb.org/tv/1396") -> (Series, 1396); lets a refresh refetch it.
     public static (MediaKind Kind, int Id)? TmdbIdFrom(string infoText) =>
-        Regex.Match(infoText, @"themoviedb\.org/(movie|tv)/(\d+)") is { Success: true } m
+        Regex.Match(infoText, @"themoviedb\.org/(movie|tv)/(\d{1,9})\b") is { Success: true } m
             ? (m.Groups[1].Value == "tv" ? MediaKind.Series : MediaKind.Movie, int.Parse(m.Groups[2].Value))
             : null;
 

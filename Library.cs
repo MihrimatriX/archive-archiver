@@ -92,6 +92,20 @@ public static class Sidecar
             return (d.Kind == "tv" ? MediaKind.Series : MediaKind.Movie, id);
         return Organizer.InfoFile(folder) is { } info ? Organizer.TmdbIdFrom(File.ReadAllText(info)) : null;
     }
+
+    /// The film or show a folder Arşivci made is for, as a pick that needs no search; null for any other folder.
+    public static Candidate? Known(string folder)
+    {
+        try
+        {
+            if (Read(folder) is { Kind: "movie" or "tv" } d && (d.TmdbId is not null || d.ImdbId is { Length: > 0 }))
+                return new(d.Kind == "tv" ? MediaKind.Series : MediaKind.Movie, d.Title ?? "", d.OriginalTitle ?? "", d.Year, d.TmdbId, d.ImdbId, 0, null, d.Overview ?? "");
+            if (TmdbIdOf(folder) is not var (kind, id)) return null;
+            var name = NameParser.ParseName(Path.GetFileName(folder));
+            return new(kind, name.Title, name.Title, name.Year, id, null, 0, null, "");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
 }
 
 public static class Library
@@ -114,18 +128,46 @@ public static class Library
     public static bool IsCollection(string dir) => Sidecar.Read(dir) is { Kind: "collection" };
     private static bool IsTitle(string dir) => Organizer.InfoFile(dir) is not null || Sidecar.Read(dir) is { Kind: "movie" or "tv" };
 
+    // ---------- files already sorted ----------
+
+    /// What a video is, by its name and by the folder it sits in. A folder Arşivci made knows better than the name: a match the
+    /// user corrected ("Dune.mkv" in "Dune (1984)"), a season or a film taken for an episode stays the way it was put right.
+    /// known looks a folder up (Sidecar.Known, with a memory: the files of a folder share the answer).
+    public static (ParsedName Parsed, Candidate? Known) Recognize(string video, Func<string, Candidate?> known)
+    {
+        var p = NameParser.Parse(video);
+        if (Path.GetDirectoryName(video) is not { } dir) return (p, null);
+        if (SeasonOf(dir) is int season && Path.GetDirectoryName(dir) is { } show && known(show) is { Kind: MediaKind.Series } tv)
+            return (new(p.IsEpisode && p.Title.Length > 0 ? p.Title : tv.Title, p.Year ?? tv.Year, season, p.Episode), tv);
+        if (known(dir) is { Kind: MediaKind.Movie } film)
+            return (p.IsEpisode || p.Title.Length == 0 ? new(film.Title, film.Year, null, null) : p with { TitleGuessed = false }, film);
+        return (p, null);
+    }
+
+    /// 2 for "...\Season 02", the way Target names season folders.
+    private static int? SeasonOf(string dir) =>
+        Path.GetFileName(dir) is { } name && name.StartsWith("Season ", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(name["Season ".Length..], NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
+
     // ---------- duplicates ----------
 
-    /// Videos already in a target folder that are the same title (movie) or the same episode (series) as the file
-    /// about to go there, but not that file itself. Shown before Apply so the user can keep the better copy.
-    public static List<string> Existing(string targetPath, int? season, int? episode)
+    /// Videos already in the library that are the same film or the same episode as this file. Shown before Apply so the user
+    /// can keep the better copy. A film is also looked for where it would be with "Koleksiyon klasörleri" switched the other
+    /// way: the library may have been sorted before that setting changed.
+    public static List<string> Existing(MediaItem it, string library)
     {
-        var dir = Path.GetDirectoryName(targetPath)!;
-        if (!Directory.Exists(dir)) return [];
-        var name = Path.GetFileName(targetPath);
+        string[] places = it.Kind == MediaKind.Series ? [it.TargetPath]
+            : [it.TargetPath, Organizer.Target(it, library, collections: true), Organizer.Target(it, library)];
+        return places.Distinct(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(p => Existing(Path.GetDirectoryName(p)!, it.Kind, it.Parsed.Season, it.Parsed.Episode))
+            .Where(f => !string.Equals(f, it.SourcePath, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    internal static List<string> Existing(string dir, MediaKind kind, int? season, int? episode)
+    {
+        if (!Directory.Exists(dir) || (kind == MediaKind.Series && episode is null)) return [];
         return Directory.EnumerateFiles(dir).Where(Organizer.IsVideo)
-            .Where(f => !string.Equals(Path.GetFileName(f), name, StringComparison.OrdinalIgnoreCase))
-            .Where(f => episode is null || NameParser.Parse(f) is var p   // with its folder: "Season 02\4. Bölüm.mp4"
+            .Where(f => kind == MediaKind.Movie || NameParser.Parse(f) is var p   // with its folder: "Season 02\4. Bölüm.mp4"
                         && p.Season == season && p.Episode == episode)
             .ToList();
     }
@@ -168,6 +210,7 @@ public static class Library
             ["ratings"] = d.Ratings,
             ["score"] = Score(d.Ratings),
             ["overview"] = d.Overview,
+            ["people"] = (d.Directors ?? []).Concat(d.Cast ?? []).Distinct().ToList(),   // only searched
             ["badges"] = d.Badges,
             ["collection"] = d.Collection ?? (Path.GetDirectoryName(rel) is { Length: > 0 } parent ? Path.GetFileName(parent) : null),
             ["added"] = d.Added.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -198,7 +241,7 @@ public static class Library
         double? best = null;
         foreach (var r in ratings)
         {
-            var m = Regex.Match(r, @"([\d.,]+)\s*(/\s*(10|100)|%)");
+            var m = Regex.Match(r, @"([\d.,]+)\s*(/\s*(100|10)|%)");   // 100 first: "10" would match the start of "74/100"
             if (!m.Success || !double.TryParse(m.Groups[1].Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) continue;
             var score = m.Groups[3].Value == "10" ? v : v / 10;
             if (r.StartsWith("IMDb")) return Math.Round(score, 1, MidpointRounding.AwayFromZero);
@@ -252,7 +295,8 @@ public static class Library
               .score { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,.72); border-radius: 6px; padding: 1px 7px; font-size: 12px; font-weight: 600; color: var(--accent); }
               .watch { position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; border-radius: 50%; border: 0; cursor: pointer;
                        background: rgba(0,0,0,.66); color: #fff; font-size: 15px; line-height: 30px; opacity: 0; transition: opacity .2s; }
-              .card:hover .watch, .watch.on { opacity: 1; }
+              .card:hover .watch, .watch:focus-visible, .watch.on { opacity: 1; }
+              .watch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
               .watch.on { background: var(--ok); color: #06140c; }
               .card.seen .poster img { filter: saturate(.35) brightness(.75); }
               .t { margin: 10px 2px 0; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -295,7 +339,7 @@ public static class Library
               var state = { q: "", kind: "", genre: "", coll: "", sort: "added", unseen: false };
               var collator = new Intl.Collator("tr", { sensitivity: "base", numeric: true });
               function norm(s) { return (s || "").toLocaleLowerCase("tr").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ı/g, "i"); }
-              all.forEach(function (t) { t.hay = norm([t.title, t.original, t.year, (t.genres || []).join(" "), t.overview, t.collection].join(" ")); });
+              all.forEach(function (t) { t.hay = norm([t.title, t.original, t.year, (t.people || []).join(" "), (t.genres || []).join(" "), t.overview, t.collection].join(" ")); });
 
               var genres = {}, colls = {};
               all.forEach(function (t) { (t.genres || []).forEach(function (g) { genres[g] = 1; }); if (t.collection) colls[t.collection] = 1; });

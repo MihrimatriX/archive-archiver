@@ -53,12 +53,13 @@ Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png
 
 ## Features
 
-- **Understands release names.** Strips tags like `1080p`, `BluRay`, `x265`, `WEB-DL` and `TR Dublaj`, and extracts the year and the episode: `S01E02`, `1x02`, `Season 1 Episode 3`, and the Turkish `1. Sezon 3. Bölüm` and `S01B03`. If a file is just `S01E01.mkv` or `3. Bölüm.mp4`, the show name and season come from the parent folder (`Breaking Bad\Season 1\`).
+- **Understands release names.** Strips tags like `1080p`, `BluRay`, `x265`, `WEB-DL` and `TR Dublaj`, and extracts the year and the episode: `S01E02`, `1x02`, `Season 1 Episode 3`, and the Turkish `1. Sezon 3. Bölüm` and `S01B03`. If a file is just `S01E01.mkv` or `3. Bölüm.mp4`, the show name and season come from the parent folder (`Breaking Bad\Season 1\`); inside a season folder even `03.mkv` or `Episode 3.mp4` is enough. For a name that says nothing, like `film.mkv`, the film's title comes from the folder.
 - **Lets you correct a misread name.** **Film mi, dizi mi?** (Film or series?) in the side panel changes whether a file is a film or an episode, and its season and episode number. An episode without a season in its name (`Kurtlar Vadisi 12. Bölüm`) is taken as season 1 and flagged **Kontrol et** (Check).
-- **Picks the right match.** Weighs title similarity, year and popularity, so a `12 Monkeys` file matches the 1995 film rather than a 2026 short. If a match is wrong, search for the right one in the side panel; for a show, the fix applies to every episode.
+- **Picks the right match.** Weighs title similarity, year and popularity, so a `12 Monkeys` file matches the 1995 film rather than a 2026 short. If a match is wrong, search for the right one in the side panel; for a show, the fix applies to every episode. Two shows of the same name are told apart by the year in the file name.
+- **Remembers your corrections.** When you scan the library again, a file in a folder Arşivci made is identified by that folder's own record, so a film you corrected by hand doesn't go back to the wrong place.
 - **Guides you step by step.** The *1 Tara › 2 Eşleştir › 3 Uygula* (Scan › Match › Apply) bar at the top shows where you are, and the blue button always does the next step. Dropping a folder on the window makes it the source and scans it.
 - **Filters.** Chips above the list separate the files to check, copies, not found, errors, unticked and moved ones, with counts; the search box filters by name. *Hepsini dahil et* (Include all) ticks or unticks every file shown.
-- **Says when it isn't sure.** If the year disagrees (`Dune 1984` → the 2021 film) or the title isn't an exact fit, the file is flagged yellow **Kontrol et** (Check), so you only look at those.
+- **Says when it isn't sure.** If the year disagrees (`Dune 1984` → the 2021 film), the title isn't an exact fit, or several well-known titles share the name (`Dune.mkv`: 1984 or 2021?), the file is flagged yellow **Kontrol et** (Check), so you only look at those. If a yellow match is right, pick it in the side panel's list to clear the flag. The *Uygula* (Apply) confirmation also counts the yellow files that are left.
 - **Preview first.** Nothing moves until you press *Uygula* (Apply).
   - The **grid** view shows each file with the folder icon it will get.
   - The **list** view shows each file's full target path.
@@ -86,7 +87,7 @@ Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png
   - `kapak-bluray.jpg`: Blu-ray case, 269 × 148 mm, with a blue "BLU-RAY DISC" band
 
   The format band runs across the top of the front, and the format's name also heads the spine (plain text, not the licensed logos). The front has the high-resolution poster, the spine the logo and year (season for shows), the back a backdrop, tagline, plot, three stills, credits, technical badges and ratings. No free service offers scanned covers, so it is drawn from the artwork and details TMDb, OMDb and Fanart.tv provide.
-- **Library page.** Writes `Kütüphane.html` ("library") at the library's root: every film and show with its poster, rating and badges; search by title or cast, genre and collection filters, sorting by recently added / title / year / rating / size, and a "watched" mark kept in the browser. Works offline, from a NAS or a disc. Also opens from the *Kütüphane* menu.
+- **Library page.** Writes `Kütüphane.html` ("library") at the library's root: every film and show with its poster, rating and badges; search by title, cast or director, genre and collection filters, sorting by recently added / title / year / rating / size, and a "watched" mark kept in the browser. Works offline, from a NAS or a disc. Also opens from the *Kütüphane* menu.
 - **Collection folders (optional).** Films that belong to a TMDb collection go into a shared folder with its own poster icon: `Yüzüklerin Efendisi Serisi\The Lord of the Rings - The Fellowship of the Ring (2001)\`.
 - **Missing subtitles (optional).** On Apply, downloads a subtitle from OpenSubtitles for videos that have none in your languages (e.g. `tr, en`) and saves it next to the video as `Film.tr.srt`. A subtitle timed for that exact release (matching file hash) wins; machine translations are skipped. Embedded subtitles count, and an untagged `Film.srt` is left alone. Undo deletes what was downloaded.
 - **Disc prep.** Prepares a folder for burning to CD/DVD/Blu-ray (details below).
@@ -98,14 +99,14 @@ Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png
 3. Choose your folders:
    - **Kaynak** (Source): the folder with the scattered files.
    - **Kütüphane** (Library): where the organized archive should go. If left empty, the source folder is organized in place.
-4. **1 Tara** (Scan, F5) finds the videos; dropping the folder on the window does the same. Hidden/system files and `sample` files under 300 MB are skipped.
+4. **1 Tara** (Scan, F5) finds the videos; dropping the folder on the window does the same. Hidden/system files and `sample` files under 300 MB are skipped. Blu-rays and DVDs copied as folders (`BDMV`, `VIDEO_TS`) are left as they are, since they stop playing when their files are split up.
 5. **2 Eşleştir** (Match, F6) fetches the details and shows the folder icons on the cards.
    - Select a wrongly matched file and fix it in the side panel.
    - Untick the files you don't want moved (Space toggles the selected one).
    - The yellow **Kontrol et** (Check) and **Kopya** (Copy) chips list only the files worth a look.
    - Switch to the **list** view (top right) to see the target paths.
 6. **3 Uygula** (Apply, Ctrl+Enter) asks for confirmation, then moves the files, downloads the artwork and creates the icons, `Bilgi.html` pages, DVD/Blu-ray covers and `Kütüphane.html`. While it moves, **Durdur** (Stop, Esc) stops before the next file.
-7. **Kütüphane › Son Uygula'yı geri al** (Library › Undo last Apply) reverts the library's last Apply: files go back, downloaded subtitles and emptied folders are removed. A file whose old place is taken stays where it is. If a file can't go back (open in a player, old drive not plugged in), the others still do, and the next Undo tries only what is left.
+7. **Kütüphane › Son Uygula'yı geri al** (Library › Undo last Apply) reverts the library's last Apply: files go back, downloaded subtitles and emptied folders are removed. A file whose old place is taken stays where it is. If a file can't go back (open in a player, old drive not plugged in), the others still do, and the next Undo tries only what is left. You can stop a long one with **Durdur** (Stop) and undo the rest later. If an external drive got another letter, the files are found under the new one; if nothing could go back, the undo stays available.
 
 Shortcuts: F5 scan · F6 match · Ctrl+Enter next step · Ctrl+F filter · Space include/exclude · Ctrl+L log · Ctrl+, settings · Esc stop/close.
 
@@ -142,7 +143,7 @@ Burn the folder's **contents**, not the folder itself, to the root of the disc.
 
 - **Folders show as "read-only".** Windows only shows a custom folder icon when this flag is set. The files inside are not affected.
 - **Log file:** each line of `_arsivci_kayit.txt` holds `date ⇥ from ⇥ to`; downloaded subtitles are written as `#made ⇥ path`. *Geri al* (Undo) reads it, but whatever the log says it only touches videos and subtitles inside this library.
-- **`.arsivci.json`:** a hidden file in each film/show folder with its TMDb id, details and badges. *İkonları yenile* (Refresh) and `Kütüphane.html` read it instead of asking the APIs again. Folders from older versions get one on their first refresh.
+- **`.arsivci.json`:** a hidden file in each film/show folder with its TMDb id, details and badges. *Eşleştir* (Match) reads from it what an organized file is, *İkonları yenile* (Refresh) and `Kütüphane.html` read the details. Folders from older versions get one on their first refresh.
 - **Only one window at a time.** Two windows could share the settings and try to move the same files.
 - **Unexpected errors** go to `%APPDATA%\ArchiveArchiver\hata.txt`. The file stays on your PC; before attaching it to a bug report, check the folder and file names in it.
 - **Verifying the exe:** from v1.5.0 on, every exe has a signed record that it was built in this repository: `gh attestation verify Arsivci-1.5.0-win-x64.exe --repo MihrimatriX/archive-archiver`. To report a vulnerability, see [SECURITY.md](SECURITY.md).
