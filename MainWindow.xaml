@@ -200,17 +200,17 @@
                     <StackPanel Margin="0,0,8,10">
                         <TextBlock Style="{StaticResource Label}" Text="KAYNAK  ·  dağınık film ve dizi dosyaları (klasörü pencereye sürükleyebilirsin)" />
                         <DockPanel>
-                            <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,7" Click="BrowseSource_Click"
+                            <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,7" Click="BrowseSource_Click" AutomationProperties.Name="Kaynak klasörü seç"
                                        Icon="{ui:SymbolIcon FolderOpen24}" ToolTip="Klasör seç" />
-                            <ui:TextBox x:Name="SourceBox" PlaceholderText="Örn. E:\İndirilenler" Icon="{ui:SymbolIcon Folder24}" />
+                            <ui:TextBox x:Name="SourceBox" AutomationProperties.Name="Kaynak klasör" PlaceholderText="Örn. E:\İndirilenler" Icon="{ui:SymbolIcon Folder24}" />
                         </DockPanel>
                     </StackPanel>
                     <StackPanel Margin="0,0,0,10">
                         <TextBlock Style="{StaticResource Label}" Text="KÜTÜPHANE  ·  düzenli klasörlerin gideceği yer (boşsa kaynak)" />
                         <DockPanel>
-                            <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,7" Click="BrowseLibrary_Click"
+                            <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,7" Click="BrowseLibrary_Click" AutomationProperties.Name="Kütüphane klasörü seç"
                                        Icon="{ui:SymbolIcon FolderOpen24}" ToolTip="Klasör seç" />
-                            <ui:TextBox x:Name="LibraryBox" PlaceholderText="Örn. E:\Arşiv" Icon="{ui:SymbolIcon Library24}" />
+                            <ui:TextBox x:Name="LibraryBox" AutomationProperties.Name="Kütüphane klasörü" PlaceholderText="Örn. E:\Arşiv" Icon="{ui:SymbolIcon Library24}" />
                         </DockPanel>
                     </StackPanel>
                 </UniformGrid>
@@ -244,11 +244,11 @@
                                 </ContextMenu>
                             </ui:Button.ContextMenu>
                         </ui:Button>
-                        <ui:Button Padding="10,8" Icon="{ui:SymbolIcon Settings24}" Click="Settings_Click" ToolTip="Ayarlar  (Ctrl+,)" />
+                        <ui:Button Padding="10,8" Icon="{ui:SymbolIcon Settings24}" Click="Settings_Click" ToolTip="Ayarlar  (Ctrl+,)" AutomationProperties.Name="Ayarlar" />
                     </StackPanel>
 
                     <WrapPanel VerticalAlignment="Center">
-                        <Button x:Name="Step1" Style="{StaticResource Step}" Tag="current" Click="Scan_Click" Margin="0,0,0,4"
+                        <Button x:Name="Step1" AutomationProperties.Name="1. adım: Tara" Style="{StaticResource Step}" Tag="current" Click="Scan_Click" Margin="0,0,0,4"
                                 ToolTip="Kaynak klasördeki videoları bul  (F5)">
                             <StackPanel Orientation="Horizontal">
                                 <Border Style="{StaticResource StepDot}">
@@ -261,7 +261,7 @@
                             </StackPanel>
                         </Button>
                         <ui:SymbolIcon Symbol="ChevronRight24" Margin="8,0,8,4" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                        <Button x:Name="Step2" Style="{StaticResource Step}" Tag="todo" Click="Match_Click" Margin="0,0,0,4"
+                        <Button x:Name="Step2" AutomationProperties.Name="2. adım: Eşleştir" Style="{StaticResource Step}" Tag="todo" Click="Match_Click" Margin="0,0,0,4"
                                 ToolTip="TMDb, OMDb ve Fanart.tv'den bilgileri getir  (F6)">
                             <StackPanel Orientation="Horizontal">
                                 <Border Style="{StaticResource StepDot}">
@@ -274,7 +274,7 @@
                             </StackPanel>
                         </Button>
                         <ui:SymbolIcon Symbol="ChevronRight24" Margin="8,0,8,4" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                        <Button x:Name="Step3" Style="{StaticResource Step}" Tag="todo" Click="Apply_Click" Margin="0,0,0,4"
+                        <Button x:Name="Step3" AutomationProperties.Name="3. adım: Uygula" Style="{StaticResource Step}" Tag="todo" Click="Apply_Click" Margin="0,0,0,4"
                                 ToolTip="Taşı, afiş indir, ikon, Bilgi.html ve DVD/Blu-ray kapağı oluştur  (Ctrl+Enter)">
                             <StackPanel Orientation="Horizontal">
                                 <Border Style="{StaticResource StepDot}">
@@ -299,16 +299,16 @@
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="8,0,0,0">
                 <CheckBox x:Name="IncludeAll" Content="Hepsini dahil et" VerticalAlignment="Center" Margin="0,0,14,0"
                           Click="IncludeAll_Click" ToolTip="Görünen dosyaların hepsini Uygula'ya dahil et ya da çıkar" />
-                <RadioButton x:Name="GridViewButton" GroupName="View" IsChecked="True" Padding="10,7" ToolTip="Izgara"
+                <RadioButton x:Name="GridViewButton" AutomationProperties.Name="Izgara görünümü" GroupName="View" IsChecked="True" Padding="10,7" ToolTip="Izgara"
                              Style="{StaticResource {x:Type ToggleButton}}" Checked="View_Checked">
                     <ui:SymbolIcon Symbol="Grid24" />
                 </RadioButton>
-                <RadioButton x:Name="ListViewButton" GroupName="View" Margin="4,0,0,0" Padding="10,7" ToolTip="Liste: hedef yollarıyla"
+                <RadioButton x:Name="ListViewButton" AutomationProperties.Name="Liste görünümü" GroupName="View" Margin="4,0,0,0" Padding="10,7" ToolTip="Liste: hedef yollarıyla"
                              Style="{StaticResource {x:Type ToggleButton}}" Checked="View_Checked">
                     <ui:SymbolIcon Symbol="TextBulletListLtr24" />
                 </RadioButton>
             </StackPanel>
-            <ui:TextBox x:Name="FilterBox" DockPanel.Dock="Left" Width="260" Margin="0,0,12,6" VerticalAlignment="Top"
+            <ui:TextBox x:Name="FilterBox" AutomationProperties.Name="Filtrele" DockPanel.Dock="Left" Width="260" Margin="0,0,12,6" VerticalAlignment="Top"
                         PlaceholderText="Filtrele  (Ctrl+F)" Icon="{ui:SymbolIcon Filter24}" ClearButtonEnabled="True"
                         TextChanged="FilterBox_TextChanged" />
             <WrapPanel x:Name="Chips" VerticalAlignment="Center">
@@ -364,7 +364,7 @@
                                                 <Image Source="{Binding PosterThumb, TargetNullValue={x:Null}}" Stretch="UniformToFill" />
                                             </Grid>
                                             <Image Source="{Binding FolderIcon}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
-                                            <CheckBox IsChecked="{Binding Include, UpdateSourceTrigger=PropertyChanged}" ToolTip="Uygula'ya dahil et  (Boşluk)"
+                                            <CheckBox IsChecked="{Binding Include, UpdateSourceTrigger=PropertyChanged}" ToolTip="Uygula'ya dahil et  (Boşluk)" AutomationProperties.Name="{Binding FileName, StringFormat='Dahil et: {0}'}"
                                                       MinWidth="0" Padding="0" Margin="0,4,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" />
                                             <!-- A copy of this title is already in the library or in this batch -->
                                             <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,0,0" Padding="6,3" CornerRadius="6"
@@ -431,7 +431,7 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <CheckBox IsChecked="{Binding Include, UpdateSourceTrigger=PropertyChanged}"
-                                                  MinWidth="0" Padding="0" HorizontalAlignment="Center" ToolTip="Uygula'ya dahil et  (Boşluk)" />
+                                                  MinWidth="0" Padding="0" HorizontalAlignment="Center" ToolTip="Uygula'ya dahil et  (Boşluk)" AutomationProperties.Name="{Binding FileName, StringFormat='Dahil et: {0}'}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
@@ -570,19 +570,34 @@
                                             <TextBlock Text="Klasör ikonu" FontWeight="SemiBold" />
                                             <TextBlock Text="Beğenmezsen başka bir resim seç." Style="{StaticResource Hint}" Margin="0,2,0,0" />
                                             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                                <ui:Button Padding="10,4" Icon="{ui:SymbolIcon ChevronLeft24}" ToolTip="Önceki resim" Click="PrevArt_Click" />
-                                                <ui:Button Padding="10,4" Margin="6,0,0,0" Icon="{ui:SymbolIcon ChevronRight24}" ToolTip="Sonraki resim" Click="NextArt_Click" />
+                                                <ui:Button Padding="10,4" Icon="{ui:SymbolIcon ChevronLeft24}" ToolTip="Önceki resim" AutomationProperties.Name="Önceki resim" Click="PrevArt_Click" />
+                                                <ui:Button Padding="10,4" Margin="6,0,0,0" Icon="{ui:SymbolIcon ChevronRight24}" ToolTip="Sonraki resim" AutomationProperties.Name="Sonraki resim" Click="NextArt_Click" />
                                             </StackPanel>
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
 
-                                <TextBlock Text="Eşleşme yanlış mı?" FontWeight="SemiBold" Margin="0,18,0,0" />
+                                <TextBlock Text="Film mi, dizi mi?" FontWeight="SemiBold" Margin="0,18,0,0" />
+                                <TextBlock x:Name="KindHint" Margin="0,2,0,8" Style="{StaticResource Hint}" />
+                                <WrapPanel>
+                                    <RadioButton x:Name="KindFilm" GroupName="Kind" Content="Film" MinWidth="0" Margin="0,0,14,6" VerticalAlignment="Center" />
+                                    <RadioButton x:Name="KindSeries" GroupName="Kind" Content="Dizi" MinWidth="0" Margin="0,0,14,6" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6"
+                                                Visibility="{Binding IsChecked, ElementName=KindSeries, Converter={StaticResource Visible}}">
+                                        <TextBlock Text="Sezon" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <ui:TextBox x:Name="SeasonBox" Width="48" MaxLength="2" ClearButtonEnabled="False" AutomationProperties.Name="Sezon numarası" />
+                                        <TextBlock Text="Bölüm" VerticalAlignment="Center" Margin="10,0,6,0" />
+                                        <ui:TextBox x:Name="EpisodeBox" Width="56" MaxLength="3" ClearButtonEnabled="False" Margin="0,0,10,0" AutomationProperties.Name="Bölüm numarası" />
+                                    </StackPanel>
+                                    <ui:Button Content="Düzelt" Margin="0,0,0,6" Click="Kind_Click" ToolTip="Dosyayı böyle oku ve yeniden eşleştir" />
+                                </WrapPanel>
+
+                                <TextBlock Text="Eşleşme yanlış mı?" FontWeight="SemiBold" Margin="0,12,0,0" />
                                 <TextBlock Text="Adı (istersen yılıyla) yazıp ara, sonra listeden doğrusunu seç. Dizide bütün bölümlere uygulanır."
                                            Margin="0,2,0,8" Style="{StaticResource Hint}" />
                                 <DockPanel>
                                     <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Content="Ara" Icon="{ui:SymbolIcon Search24}" Click="Search_Click" />
-                                    <ui:TextBox x:Name="SearchBox" PlaceholderText="Örn. Avatar 2009" KeyDown="SearchBox_KeyDown" />
+                                    <ui:TextBox x:Name="SearchBox" AutomationProperties.Name="Doğru adı ara" PlaceholderText="Örn. Avatar 2009" KeyDown="SearchBox_KeyDown" />
                                 </DockPanel>
                                 <ListBox x:Name="CandidatesList" Margin="0,8,0,0" ItemsSource="{Binding Candidates}"
                                          SelectionChanged="Candidate_Selected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -631,6 +646,8 @@
             <ui:Button x:Name="LogToggle" DockPanel.Dock="Left" Margin="0,0,12,0" Padding="8,4" Appearance="Transparent" Content="Günlük"
                        Icon="{ui:SymbolIcon History24}" ToolTip="Günlüğü göster/gizle  (Ctrl+L)" Click="LogToggle_Click" />
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <ui:Button x:Name="UpdateButton" Margin="0,0,12,0" Padding="10,4" Icon="{ui:SymbolIcon ArrowDownload24}" Visibility="Collapsed"
+                           Click="Update_Click" ToolTip="İndirme sayfasını tarayıcıda aç" />
                 <TextBlock x:Name="TransferText" Margin="0,0,12,0" VerticalAlignment="Center" FontSize="12"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 <ProgressBar x:Name="Progress" Width="220" Height="4" Visibility="Collapsed" VerticalAlignment="Center" />
@@ -660,7 +677,7 @@
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="24,20,24,12">
                         <ui:Button DockPanel.Dock="Right" Padding="8" Appearance="Transparent" Icon="{ui:SymbolIcon Dismiss24}"
-                                   Click="SettingsCancel_Click" ToolTip="Kapat  (Esc)" />
+                                   Click="SettingsCancel_Click" ToolTip="Kapat  (Esc)" AutomationProperties.Name="Ayarları kapat" />
                         <StackPanel>
                             <TextBlock Text="Ayarlar" FontSize="22" FontWeight="SemiBold" />
                             <TextBlock Margin="0,2,0,0" Style="{StaticResource Hint}"
@@ -671,7 +688,7 @@
                         <ui:Button Content="Vazgeç" Margin="0,0,8,0" Click="SettingsCancel_Click" />
                         <ui:Button Content="Kaydet" Appearance="Primary" Icon="{ui:SymbolIcon Save24}" Click="SettingsSave_Click" />
                     </StackPanel>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,0">
+                    <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" Padding="24,0">
                         <StackPanel Margin="0,0,0,4">
                             <!-- Sources -->
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
@@ -687,7 +704,7 @@
                                     <DockPanel>
                                         <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Content="Test et" Tag="TMDb" Click="TestKey_Click"
                                                    Icon="{ui:SymbolIcon PlugConnected24}" ToolTip="Bu anahtarla TMDb'den örnek bir film çek" />
-                                        <ui:PasswordBox x:Name="TmdbBox" Icon="{ui:SymbolIcon Key24}" />
+                                        <ui:PasswordBox x:Name="TmdbBox" AutomationProperties.Name="TMDb anahtarı" Icon="{ui:SymbolIcon Key24}" />
                                     </DockPanel>
                                     <TextBlock x:Name="TmdbResult" Style="{StaticResource TestResult}" />
 
@@ -698,7 +715,7 @@
                                     <DockPanel>
                                         <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Content="Test et" Tag="OMDb" Click="TestKey_Click"
                                                    Icon="{ui:SymbolIcon PlugConnected24}" ToolTip="Bu anahtarla OMDb'den örnek bir film çek" />
-                                        <ui:PasswordBox x:Name="OmdbBox" Icon="{ui:SymbolIcon Key24}" />
+                                        <ui:PasswordBox x:Name="OmdbBox" AutomationProperties.Name="OMDb anahtarı" Icon="{ui:SymbolIcon Key24}" />
                                     </DockPanel>
                                     <TextBlock x:Name="OmdbResult" Style="{StaticResource TestResult}" />
 
@@ -709,12 +726,12 @@
                                     <DockPanel>
                                         <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Content="Test et" Tag="Fanart.tv" Click="TestKey_Click"
                                                    Icon="{ui:SymbolIcon PlugConnected24}" ToolTip="Bu anahtarla Fanart.tv'den örnek bir filmin görsellerini say" />
-                                        <ui:PasswordBox x:Name="FanartBox" Icon="{ui:SymbolIcon Key24}" />
+                                        <ui:PasswordBox x:Name="FanartBox" AutomationProperties.Name="Fanart.tv anahtarı" Icon="{ui:SymbolIcon Key24}" />
                                     </DockPanel>
                                     <TextBlock x:Name="FanartResult" Style="{StaticResource TestResult}" />
 
                                     <TextBlock Style="{StaticResource Label}" Text="Bilgi dili" />
-                                    <ComboBox x:Name="LanguageBox" SelectedValuePath="Tag">
+                                    <ComboBox x:Name="LanguageBox" AutomationProperties.Name="Bilgi dili" SelectedValuePath="Tag">
                                         <ComboBoxItem Content="Türkçe (yoksa İngilizce)" Tag="tr-TR" />
                                         <ComboBoxItem Content="English" Tag="en-US" />
                                     </ComboBox>
@@ -725,7 +742,7 @@
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,4">
-                                        <ui:ToggleSwitch x:Name="SubtitlesSwitch" DockPanel.Dock="Right" VerticalAlignment="Center" />
+                                        <ui:ToggleSwitch x:Name="SubtitlesSwitch" AutomationProperties.Name="Eksik altyazıyı indir" DockPanel.Dock="Right" VerticalAlignment="Center" />
                                         <StackPanel>
                                             <TextBlock Style="{StaticResource SectionTitle}" Margin="0,0,0,2" Text="Eksik altyazıyı indir" />
                                             <TextBlock Style="{StaticResource Hint}"
@@ -739,20 +756,20 @@
                                     <DockPanel>
                                         <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Content="Test et" Tag="OpenSubtitles" Click="TestKey_Click"
                                                    Icon="{ui:SymbolIcon PlugConnected24}" ToolTip="Bu anahtarla OpenSubtitles'ta örnek bir arama yap" />
-                                        <ui:PasswordBox x:Name="OpenSubtitlesBox" Icon="{ui:SymbolIcon Key24}" />
+                                        <ui:PasswordBox x:Name="OpenSubtitlesBox" AutomationProperties.Name="OpenSubtitles anahtarı" Icon="{ui:SymbolIcon Key24}" />
                                     </DockPanel>
                                     <TextBlock x:Name="OpenSubtitlesResult" Style="{StaticResource TestResult}" />
                                     <TextBlock Style="{StaticResource Label}" Text="Diller, tercih sırasıyla (ISO kodu, virgülle)" />
-                                    <ui:TextBox x:Name="SubtitleLanguagesBox" PlaceholderText="tr, en" Icon="{ui:SymbolIcon ClosedCaption24}" />
+                                    <ui:TextBox x:Name="SubtitleLanguagesBox" AutomationProperties.Name="Altyazı dilleri" PlaceholderText="tr, en" Icon="{ui:SymbolIcon ClosedCaption24}" />
                                 </StackPanel>
                             </Border>
 
                             <!-- Layout and safety -->
-                            <Border Style="{StaticResource Card}">
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource SectionTitle}" Text="Düzen ve güvenlik" />
                                     <DockPanel Margin="0,0,0,14">
-                                        <ui:ToggleSwitch x:Name="CollectionsSwitch" DockPanel.Dock="Right" VerticalAlignment="Center" />
+                                        <ui:ToggleSwitch x:Name="CollectionsSwitch" AutomationProperties.Name="Serileri koleksiyon klasöründe topla" DockPanel.Dock="Right" VerticalAlignment="Center" />
                                         <StackPanel Margin="0,0,12,0">
                                             <TextBlock Text="Serileri koleksiyon klasöründe topla" />
                                             <TextBlock Style="{StaticResource Hint}"
@@ -760,7 +777,7 @@
                                         </StackPanel>
                                     </DockPanel>
                                     <DockPanel Margin="0,0,0,14">
-                                        <ui:ToggleSwitch x:Name="LibraryPageSwitch" DockPanel.Dock="Right" VerticalAlignment="Center" />
+                                        <ui:ToggleSwitch x:Name="LibraryPageSwitch" AutomationProperties.Name="Kütüphane sayfası" DockPanel.Dock="Right" VerticalAlignment="Center" />
                                         <StackPanel Margin="0,0,12,0">
                                             <TextBlock Text="Kütüphane sayfası (Kütüphane.html)" />
                                             <TextBlock Style="{StaticResource Hint}"
@@ -768,13 +785,42 @@
                                         </StackPanel>
                                     </DockPanel>
                                     <DockPanel>
-                                        <ui:ToggleSwitch x:Name="VerifySwitch" DockPanel.Dock="Right" VerticalAlignment="Center" />
+                                        <ui:ToggleSwitch x:Name="VerifySwitch" AutomationProperties.Name="Kopyayı SHA-256 ile doğrula" DockPanel.Dock="Right" VerticalAlignment="Center" />
                                         <StackPanel Margin="0,0,12,0">
                                             <TextBlock Text="Kopyayı SHA-256 ile doğrula" />
                                             <TextBlock Style="{StaticResource Hint}"
                                                        Text="Başka bir sürücüye taşırken kaynak, kopya baştan sona karşılaştırılmadan silinmez. Boyut her zaman denetlenir; bu, kopyayı bir kez daha okur." />
                                         </StackPanel>
                                     </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- About: version, updates, credits. TMDb's terms ask for its notice inside the application. -->
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource SectionTitle}" Text="Hakkında" />
+                                    <DockPanel Margin="0,0,0,4">
+                                        <ui:Button x:Name="CheckUpdateButton" DockPanel.Dock="Right" Content="Şimdi bak" Click="CheckUpdate_Click"
+                                                   Icon="{ui:SymbolIcon ArrowSync24}" ToolTip="GitHub'da daha yeni bir sürüm var mı" />
+                                        <TextBlock x:Name="VersionText" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <TextBlock x:Name="UpdateResult" Style="{StaticResource TestResult}" />
+                                    <DockPanel Margin="0,0,0,14">
+                                        <ui:ToggleSwitch x:Name="UpdatesSwitch" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                                         AutomationProperties.Name="Yeni sürümü haber ver" />
+                                        <StackPanel Margin="0,0,12,0">
+                                            <TextBlock Text="Yeni sürümü haber ver" />
+                                            <TextBlock Style="{StaticResource Hint}"
+                                                       Text="Açılışta, günde en çok bir kez GitHub'a son sürümü sorar. Hiçbir şey indirmez; dosyaların hakkında bilgi göndermez." />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <TextBlock Style="{StaticResource Hint}">
+                                        <Hyperlink NavigateUri="https://github.com/MihrimatriX/archive-archiver" RequestNavigate="Link_Navigate">Proje sayfası</Hyperlink>
+                                        <Run Text="  ·  " /><Hyperlink NavigateUri="https://github.com/MihrimatriX/archive-archiver/releases" RequestNavigate="Link_Navigate">Sürüm notları</Hyperlink>
+                                        <Run Text="  ·  " /><Hyperlink Click="Licences_Click">Lisanslar</Hyperlink>
+                                    </TextBlock>
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0"
+                                               Text="Bilgi ve görseller: TMDb, OMDb, Fanart.tv; altyazılar: OpenSubtitles. This product uses the TMDB API but is not endorsed or certified by TMDB." />
                                 </StackPanel>
                             </Border>
                         </StackPanel>

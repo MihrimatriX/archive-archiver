@@ -100,8 +100,10 @@ public static class Organizer
 
     // ---------- undo ----------
 
-    // The log groups moves under "#run ⇥ date ⇥ id"; undoing a run writes "#undone ⇥ id" before its moves back,
-    // so those reverse moves never count as part of a run. Lines from before runs were marked belong to none.
+    // The log groups moves under "#run ⇥ date ⇥ id". Undoing a run writes "#undo ⇥ id", then its moves back as they
+    // happen, each taking one move off that run, and "#undone ⇥ id" once nothing is left to retry. So a file that can't
+    // go back yet, or a crash halfway, leaves the rest of the run undoable. Older versions wrote only "#undone", before
+    // the moves back. Lines from before runs were marked belong to none.
     private static readonly string[] Made = ["folder.jpg", "folder.ico", "fanart.jpg", "logo.png", "disc.png", "desktop.ini", "Bilgi.html", "Bilgi.txt",
                                              "kapak.jpg", "kapak-dvd.jpg", "kapak-bluray.jpg", Sidecar.FileName];
 
@@ -109,33 +111,47 @@ public static class Organizer
         File.AppendAllText(logFile, $"#run\t{DateTime.Now:yyyy-MM-dd HH:mm}\t{Guid.NewGuid():N}{Environment.NewLine}");
 
     /// The newest run that moved something and isn't undone yet: its id, its moves (newest first) and the files it created.
-    public static (string Id, List<(string From, string To)> Moves, List<string> Created)? LastRun(string logFile)
+    /// Retry: it was undone before, and Moves are the files that couldn't go back then.
+    public static (string Id, List<(string From, string To)> Moves, List<string> Created, bool Retry)? LastRun(string logFile)
     {
         if (!File.Exists(logFile)) return null;
         var runs = new List<(string Id, List<(string From, string To)> Moves, List<string> Created)>();
-        var undone = new HashSet<string>();
-        List<(string, string)>? moves = null;
+        HashSet<string> undone = [], begun = [];
+        List<(string From, string To)>? moves = null, undoing = null;   // the run being read; the run whose undo is being read
         List<string>? created = null;
         foreach (var p in File.ReadLines(logFile).Select(l => l.Split('\t')))
         {
-            if (p is ["#run", _, var id]) runs.Add((id, moves = [], created = []));
-            else if (p is ["#undone", var u]) { undone.Add(u); moves = null; created = null; }
+            if (p is ["#run", _, var id]) { runs.Add((id, moves = [], created = [])); undoing = null; }
+            else if (p is ["#undo", var b]) { begun.Add(b); undoing = runs.Find(r => r.Id == b).Moves; moves = null; created = null; }
+            else if (p is ["#undone", var u]) { undone.Add(u); moves = undoing = null; created = null; }
             else if (p is ["#made", var made]) created?.Add(made);
-            else if (p is [_, var from, var to]) moves?.Add((from, to));
+            else if (p is [_, var from, var to])
+            {
+                moves?.Add((from, to));
+                undoing?.Remove((to, from));
+            }
         }
         var last = runs.FindLast(r => !undone.Contains(r.Id) && r.Moves.Count > 0);
-        return last.Id is null ? null : (last.Id, Enumerable.Reverse(last.Moves).ToList(), last.Created);
+        return last.Id is null ? null : (last.Id, Enumerable.Reverse(last.Moves).ToList(), last.Created, begun.Contains(last.Id));
     }
+
+    /// Gives up on the files a run's undo couldn't move back, so Geri al reaches the run before it.
+    public static void Forget(string logFile, string id) => File.AppendAllText(logFile, $"#undone\t{id}{Environment.NewLine}");
+
+    /// Skipped: never going back (not this library's, gone, or the old place is taken). Failed: may work next time (open in
+    /// a player, the old drive not plugged in); Geri al offers these again. Leftover: folders that couldn't be cleaned up.
+    public record UndoResult(List<string> Skipped, List<(string File, string Why)> Failed, List<string> Leftover);
 
     /// Moves a run's files back. The log is a plain text file in a folder that may be shared or come from someone else, so
     /// it is not trusted: only videos and subtitles inside this library are moved, only subtitles inside it are deleted.
-    /// Never overwrites: a file whose old place is taken (or that is gone) stays put and is
-    /// returned as skipped. Folders under the library left without videos lose what Decorate made, then go if empty.
-    public static async Task<List<string>> Undo(string logFile, string library, string id, List<(string From, string To)> moves,
+    /// Never overwrites: a file whose old place is taken (or that is gone) stays put. One file's trouble never stops the
+    /// others. Folders under the library left without videos lose what Decorate made, then go if empty.
+    public static async Task<UndoResult> Undo(string logFile, string library, string id, List<(string From, string To)> moves,
                                                 IEnumerable<string>? created = null)
     {
-        File.AppendAllText(logFile, $"#undone\t{id}{Environment.NewLine}");
-        var skipped = new List<string>();
+        File.AppendAllText(logFile, $"#undo\t{id}{Environment.NewLine}");
+        List<string> skipped = [], leftover = [];
+        var failed = new List<(string, string)>();
         var lib = Path.GetFullPath(library).TrimEnd('\\');
         var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool Inside(string path) => Path.IsPathFullyQualified(path) && Path.GetFullPath(path).StartsWith(lib + '\\', StringComparison.OrdinalIgnoreCase);
@@ -149,10 +165,14 @@ public static class Organizer
         }
         foreach (var (from, to) in moves)
         {
-            if (!Inside(to) || !Media(to) || !Media(from) || !File.Exists(to) || File.Exists(from)) { skipped.Add(to); continue; }
-            Directory.CreateDirectory(Path.GetDirectoryName(from)!);
-            await FileMover.Move(to, from);
-            File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm}\t{to}\t{from}{Environment.NewLine}");
+            if (!Inside(to) || !Media(to) || !Path.IsPathFullyQualified(from) || !Media(from) || !File.Exists(to) || File.Exists(from)) { skipped.Add(to); continue; }
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(from)!);
+                await FileMover.Move(to, from);
+                File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm}\t{to}\t{from}{Environment.NewLine}");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { failed.Add((to, e.Message)); continue; }
             // the season folder and its show folder, up to (not including) the library
             for (var d = Path.GetDirectoryName(Path.GetFullPath(to)); d is not null && d.Length > lib.Length
                      && d.StartsWith(lib + '\\', StringComparison.OrdinalIgnoreCase); d = Path.GetDirectoryName(d))
@@ -160,16 +180,21 @@ public static class Organizer
         }
         foreach (var d in dirs.OrderByDescending(d => d.Length))   // season folders before their show
         {
-            if (!Directory.Exists(d) || Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Any(IsVideo)) continue;
-            foreach (var f in Made.Select(f => Path.Combine(d, f)).Where(File.Exists))
+            try
             {
-                File.SetAttributes(f, FileAttributes.Normal);
-                File.Delete(f);
+                if (!Directory.Exists(d) || Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Any(IsVideo)) continue;
+                foreach (var f in Made.Select(f => Path.Combine(d, f)).Where(File.Exists))
+                {
+                    File.SetAttributes(f, FileAttributes.Normal);
+                    File.Delete(f);
+                }
+                File.SetAttributes(d, FileAttributes.Directory);   // drop the read-only flag the folder icon needed
+                if (!Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
             }
-            File.SetAttributes(d, FileAttributes.Directory);   // drop the read-only flag the folder icon needed
-            if (!Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { leftover.Add(d); }
         }
-        return skipped;
+        if (failed.Count == 0) Forget(logFile, id);
+        return new(skipped, failed, leftover);
     }
 
     /// The info file Decorate wrote: Bilgi.html, or Bilgi.txt from before it. Null in folders Arşivci didn't make.

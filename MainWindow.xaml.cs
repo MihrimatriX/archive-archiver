@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net.Http;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -26,6 +28,9 @@ public partial class MainWindow : FluentWindow
     private readonly ObservableCollection<LogEntry> log = [];
     private readonly ICollectionView view;
     private bool busy;
+    private bool writing;          // busy with files on disk: closing the window asks first
+    private bool closeWhenDone;    // the answer was yes: close as soon as the running work has wound down
+    private bool askingToClose, sessionEnding;
     private CancellationTokenSource? cts;
     private string chip = "";   // the filter chip's Tag: "", "unsure", "duplicate", "notfound", "error", "excluded", "moved"
 
@@ -46,11 +51,14 @@ public partial class MainWindow : FluentWindow
         SourceBox.Text = settings.SourcePath;
         LibraryBox.Text = settings.LibraryPath;
         SizeChanged += (_, _) => Responsive();
-        Loaded += (_, _) =>
+        Application.Current.SessionEnding += (_, _) => sessionEnding = true;   // Windows is shutting down: no questions
+        Loaded += async (_, _) =>
         {
             Responsive();
             UpdateUi();
             if (settings.TmdbKey == "" && settings.OmdbKey == "") OpenSettings();
+            if (settings.Notice is { } notice) Say("⚠ " + notice);
+            await CheckForUpdate(asked: false);
         };
     }
 
@@ -116,20 +124,7 @@ public partial class MainWindow : FluentWindow
                 {
                     var group = g.ToList();
                     var first = group[0];
-                    try
-                    {
-                        foreach (var it in group) it.Status = "Aranıyor…";
-                        var candidates = await svc.Search(first.Kind, first.Parsed.Title, first.Parsed.Year);
-                        var best = Matcher.PickBest(candidates, first.Parsed);
-                        if (best is null)
-                            foreach (var it in group) { it.Candidates = candidates; it.Status = NotFound; }
-                        else
-                            await ApplyMatch(group, candidates, best, svc, lib, settings.GroupCollections);
-                    }
-                    catch (Exception ex)
-                    {
-                        foreach (var it in group) it.Status = "Hata: " + ex.Message;
-                    }
+                    await MatchGroup(group, svc, lib);
                     var name = group.Count == 1 ? first.FileName : $"{first.Parsed.Title} ({group.Count} bölüm)";
                     Log($"{name}  →  {first.Meta?.Display ?? first.Status}", first.Status);
                     var n = Interlocked.Increment(ref done);
@@ -154,6 +149,26 @@ public partial class MainWindow : FluentWindow
         }, cancellable: true);
     }
 
+    /// Looks a film or a whole show up and takes the best hit; what went wrong ends up in the files' status.
+    private async Task MatchGroup(List<MediaItem> group, MetadataService svc, string lib)
+    {
+        var parsed = group[0].Parsed;
+        try
+        {
+            foreach (var it in group) it.Status = "Aranıyor…";
+            var candidates = await svc.Search(group[0].Kind, parsed.Title, parsed.Year);
+            var best = Matcher.PickBest(candidates, parsed);
+            if (best is null)
+                foreach (var it in group) { it.Candidates = candidates; it.Status = NotFound; }
+            else
+                await ApplyMatch(group, candidates, best, svc, lib, settings.GroupCollections);
+        }
+        catch (Exception ex)
+        {
+            foreach (var it in group) it.Status = "Hata: " + ex.Message;
+        }
+    }
+
     private static string Warnings(MetadataService svc) =>
         svc.Warnings.IsEmpty ? "" : "   ⚠ " + string.Join("  ", svc.Warnings.Select(w => $"{w.Key}: {w.Value}, atlandı."));
 
@@ -167,8 +182,7 @@ public partial class MainWindow : FluentWindow
         {
             it.Candidates = candidates;
             it.Meta = meta;
-            it.TargetPath = Organizer.Target(it, lib, collections);
-            it.Status = string.Equals(it.TargetPath, it.SourcePath, StringComparison.OrdinalIgnoreCase) ? Organized : sure ? Matched : Unsure;
+            Place(it, lib, collections, sure && (manual || !it.Parsed.SeasonGuessed));
         }
         // Tiles swap the poster for the folder icon Apply will create: one per movie, one per season folder.
         foreach (var folder in group.GroupBy(i => i.Kind == MediaKind.Series ? i.Parsed.Season : null))
@@ -176,6 +190,13 @@ public partial class MainWindow : FluentWindow
             var icon = await Organizer.PreviewIcon(meta, folder.Key);
             foreach (var it in folder) it.FolderIcon = icon;
         }
+    }
+
+    /// Where a matched file goes, and whether the user should look at it first.
+    private static void Place(MediaItem it, string lib, bool collections, bool sure)
+    {
+        it.TargetPath = Organizer.Target(it, lib, collections);
+        it.Status = string.Equals(it.TargetPath, it.SourcePath, StringComparison.OrdinalIgnoreCase) ? Organized : sure ? Matched : Unsure;
     }
 
     // ---------- duplicates ----------
@@ -257,6 +278,83 @@ public partial class MainWindow : FluentWindow
             Say($"{group.Count} dosya '{pick.Display}' ile eşleştirildi.");
         });
     }
+
+    // ---------- film or series ----------
+
+    /// Fills "Film mi, dizi mi?" from what the file name was read as.
+    private void ShowKind(MediaItem it)
+    {
+        KindSeries.IsChecked = it.Kind == MediaKind.Series;
+        KindFilm.IsChecked = it.Kind == MediaKind.Movie;
+        SeasonBox.Text = (it.Parsed.Season ?? 1).ToString(CultureInfo.InvariantCulture);
+        EpisodeBox.Text = it.Parsed.Episode?.ToString(CultureInfo.InvariantCulture) ?? "";
+        KindHint.Text = it.Parsed.SeasonGuessed
+            ? "Dosya adında sezon yazmıyor, 1. sezon varsayıldı. Doğru sezonu yazıp Düzelt'e bas; dizinin sezonu yazmayan öteki bölümlerine de uygulanır."
+            : "Bölüm film sanıldıysa ya da numarası yanlışsa burada düzelt; dosya yeniden eşleştirilir.";
+    }
+
+    /// The name was misread: the user says whether it is a film or an episode, and which one. A film that turns out to be
+    /// an episode is matched again, under the name in the search box; new numbers only move the file to another season.
+    private async void Kind_Click(object sender, RoutedEventArgs e)
+    {
+        if (List.SelectedItem is not MediaItem it) return;
+        if (it.Status == Moved) { Say("Bu dosya taşındı. Değiştirmek için önce Kütüphane › Son Uygula'yı geri al."); return; }
+        var old = it.Parsed;
+        var typed = NameParser.ParseName(SearchBox.Text.Trim());
+        var title = typed.Title.Length > 0 ? typed.Title : old.Title;
+        ParsedName now;
+        if (KindSeries.IsChecked == true)
+        {
+            if (Number(SeasonBox.Text, 0, 99) is not int season || Number(EpisodeBox.Text, 0, 999) is not int episode)
+            {
+                Say("Dizi için sezon ve bölüm numarasını yaz (ör. 1 ve 3).");
+                return;
+            }
+            now = old.IsEpisode ? old with { Season = season, Episode = episode, SeasonGuessed = false } : new(title, typed.Year, season, episode);
+        }
+        else now = old.IsEpisode ? new(title, typed.Year, null, null) : old;
+        if (now == old) { Say("Dosya zaten böyle okunmuş; değişen bir şey yok."); return; }
+
+        var renumber = now.IsEpisode && old.IsEpisode && it.Meta is not null;
+        if (!renumber && !HasKeys()) return;
+        // the season was only assumed: what the user says holds for the show's other files that don't name one either
+        var group = !old.SeasonGuessed || !now.IsEpisode ? [it]
+            : items.Where(i => i.GroupKey == it.GroupKey && i.Parsed.SeasonGuessed && i.Status != Moved).ToList();
+
+        await Run("Düzeltiliyor…", async _ =>
+        {
+            foreach (var i in group) i.Parsed = i == it ? now : i.Parsed with { Season = now.Season, SeasonGuessed = false };
+            var lib = LibraryRoot();
+            var matched = renumber ? group.Where(i => i.Meta is not null).ToList() : [];
+            if (matched.Count > 0)
+            {
+                var icon = await Organizer.PreviewIcon(it.Meta!, now.Season);
+                foreach (var i in matched)
+                {
+                    Place(i, lib, settings.GroupCollections, sure: true);
+                    i.FolderIcon = icon;
+                }
+            }
+            else
+            {
+                foreach (var i in group)
+                {
+                    i.Meta = null;
+                    i.FolderIcon = null;
+                    i.TargetPath = "";
+                    i.Note = i.LibraryCopy = null;
+                }
+                await MatchGroup(group, new MetadataService(settings), lib);
+            }
+            await FindCopies();
+            Say(it.Meta is null ? $"{it.FileName}: {it.Status}. Adı düzeltip Ara'ya bas."
+                : $"{group.Count} dosya düzeltildi: {it.KindText}  →  {it.MatchText}");
+        });
+        if (List.SelectedItem == it) ShowKind(it);
+    }
+
+    private static int? Number(string text, int min, int max) =>
+        int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n >= min && n <= max ? n : null;
 
     // ---------- 3. apply ----------
 
@@ -387,7 +485,7 @@ public partial class MainWindow : FluentWindow
             Say(stopped ? $"Durduruldu. {moved.Count} dosya taşındı; kalanlar yerinde, istersen yeniden Uygula."
                 : failed == 0 ? $"Bitti. {moved.Count} dosya düzenlendi." + (settings.LibraryPage ? " Kütüphane sayfası güncellendi." : "")
                 : $"Bitti, {failed} hata var; kırmızı olanlara ve günlüğe bak.");
-        }, cancellable: true);
+        }, cancellable: true, writes: true);
     }
 
     private async Task FetchSubtitles(List<MediaItem> moved, string log)
@@ -471,32 +569,46 @@ public partial class MainWindow : FluentWindow
     {
         var lib = LibraryRoot();
         var log = Path.Combine(lib, "_arsivci_kayit.txt");
-        if (Organizer.LastRun(log) is not var (id, moves, created)) { Say("Bu kütüphanede geri alınacak bir Uygula yok."); return; }
+        if (Organizer.LastRun(log) is not var (id, moves, created, retry)) { Say("Bu kütüphanede geri alınacak bir Uygula yok."); return; }
         // Count videos like Uygula does; their subtitles ride along
         var videos = moves.Count(m => Organizer.IsVideo(m.To));
+        var downloaded = created.Count(File.Exists);
 
         var answer = await new MessageBox
         {
             Title = "Geri al",
-            Content = $"Son Uygula'da taşınan {videos} dosya (altyazılarıyla) eski yerine geri taşınacak"
-                      + (created.Count > 0 ? $", indirilen {created.Count} altyazı silinecek" : "") + ".\n\n"
-                      + "Eski yerinde aynı isimde dosya varsa o dosya olduğu yerde kalır. Boşalan klasörlerin afiş, ikon ve Bilgi.html dosyaları silinir.",
+            Content = (retry ? $"Geçen sefer geri taşınamayan {moves.Count} dosya (altyazılar dahil) yeniden denenecek"
+                             : $"Son Uygula'da taşınan {videos} dosya (altyazılarıyla) eski yerine geri taşınacak")
+                      + (downloaded > 0 ? $", indirilen {downloaded} altyazı silinecek" : "") + ".\n\n"
+                      + "Eski yerinde aynı isimde dosya varsa o dosya olduğu yerde kalır. Boşalan klasörlerin afiş, ikon ve Bilgi.html dosyaları silinir."
+                      + (retry ? "\n\nBu dosyalar kütüphanede kalsın istersen Bırak'ı seç; Geri al o zaman bir önceki Uygula'ya geçer." : ""),
             PrimaryButtonText = "Geri al",
+            SecondaryButtonText = retry ? "Bırak" : "",
             CloseButtonText = "Vazgeç",
         }.ShowDialogAsync();
+        if (retry && answer == MessageBoxResult.Secondary)
+        {
+            Organizer.Forget(log, id);
+            Say($"{moves.Count} dosya kütüphanede bırakıldı.");
+            return;
+        }
         if (answer != MessageBoxResult.Primary) return;
 
         await Run("Geri alınıyor…", async _ =>
         {
-            var skipped = await Organizer.Undo(log, lib, id, moves, created);
-            foreach (var s in skipped) Log($"⚠ Geri alınamadı (yerinde yok, bu kütüphanenin dışında ya da eski yerde aynı isimde dosya var): {s}");
+            var (skipped, failed, leftover) = await Organizer.Undo(log, lib, id, moves, created);
+            foreach (var s in skipped) Log($"⚠ Atlandı (yerinde yok, bu kütüphanenin dışında ya da eski yerde aynı isimde dosya var): {s}");
+            foreach (var (file, why) in failed) Log($"Hata: {file} geri taşınamadı: {why}");
+            foreach (var d in leftover) Log($"⚠ Klasör temizlenemedi: {d}");
             Organizer.RefreshShellIcons();
             WriteLibraryPage(lib);
             items.Clear();   // the list's paths and statuses describe the state before the undo
-            Say(skipped.Count == 0
-                ? $"Bitti. {videos} dosya geri taşındı."
-                : $"Bitti, {videos - skipped.Count(Organizer.IsVideo)} dosya geri taşındı; {skipped.Count} dosya ⚠ atlandı, günlüğe bak.");
-        });
+            var back = videos - skipped.Count(Organizer.IsVideo) - failed.Count(f => Organizer.IsVideo(f.File));
+            Say(failed.Count > 0
+                ? $"Bitti, {failed.Count} hata var; {back} video geri taşındı. Kalanlar için dosyayı kullanan programı kapatıp ya da sürücüyü takıp yeniden Geri al de."
+                : skipped.Count > 0 ? $"Bitti, {back} video geri taşındı; {skipped.Count} dosya ⚠ atlandı, günlüğe bak."
+                : $"Bitti. {back} video geri taşındı.");
+        }, writes: true);
     }
 
     // ---------- refresh ----------
@@ -570,7 +682,7 @@ public partial class MainWindow : FluentWindow
             WriteLibraryPage(lib);
             Say(ct.IsCancellationRequested ? $"Durduruldu; {done} klasör işlendi."
                 : failed == 0 ? $"Bitti. {folders.Count} klasör yenilendi." + Warnings(svc) : $"Bitti, {failed} hata var; günlüğe bak.");
-        }, cancellable: true);
+        }, cancellable: true, writes: true);
     }
 
     // ---------- library menu ----------
@@ -667,7 +779,7 @@ public partial class MainWindow : FluentWindow
                           "Disk takılınca Otomatik Kullan penceresinde oynatma seçeneği çıkar.",
                 CloseButtonText = "Tamam",
             }.ShowDialogAsync();
-        });
+        }, writes: true);
     }
 
     // ---------- settings ----------
@@ -686,6 +798,9 @@ public partial class MainWindow : FluentWindow
         CollectionsSwitch.IsChecked = settings.GroupCollections;
         LibraryPageSwitch.IsChecked = settings.LibraryPage;
         VerifySwitch.IsChecked = settings.VerifyHash;
+        UpdatesSwitch.IsChecked = settings.CheckUpdates;
+        VersionText.Text = $"Arşivci  ·  {Updates.CurrentText}";
+        UpdateResult.Text = "";
         TmdbResult.Text = OmdbResult.Text = FanartResult.Text = OpenSubtitlesResult.Text = "";
         SettingsOverlay.Visibility = Visibility.Visible;
         TmdbBox.Focus();
@@ -711,13 +826,29 @@ public partial class MainWindow : FluentWindow
         settings.GroupCollections = CollectionsSwitch.IsChecked == true;
         settings.LibraryPage = LibraryPageSwitch.IsChecked == true;
         settings.VerifyHash = VerifySwitch.IsChecked == true;
-        settings.Save();
+        settings.CheckUpdates = UpdatesSwitch.IsChecked == true;
+        var saved = TrySave();
         SettingsOverlay.Visibility = Visibility.Collapsed;
         // collection folders change the targets of matches made before
         if (regroup)
             foreach (var it in items.Where(i => i.Meta is not null && i.Status != Moved))
                 it.TargetPath = Organizer.Target(it, LibraryRoot(), settings.GroupCollections);
-        Say("Ayarlar kaydedildi.");
+        if (saved) Say("Ayarlar kaydedildi.");
+    }
+
+    /// The new settings hold for this session either way; when the disk refuses them the user should know.
+    private bool TrySave()
+    {
+        try
+        {
+            settings.Save();
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Say($"⚠ Ayarlar diske yazılamadı, yalnızca bu oturumda geçerli: {ex.Message}");
+            return false;
+        }
     }
 
     private void SettingsCancel_Click(object sender, RoutedEventArgs e) => SettingsOverlay.Visibility = Visibility.Collapsed;
@@ -751,6 +882,74 @@ public partial class MainWindow : FluentWindow
     }
 
     private void Link_Navigate(object sender, RequestNavigateEventArgs e) => Shell(e.Uri.AbsoluteUri);
+
+    // ---------- about and updates ----------
+
+    /// asked: the button in Ayarlar, always answers. Otherwise at most once a day, and only speaks up when there is one.
+    private async Task CheckForUpdate(bool asked)
+    {
+        if (!asked)
+        {
+            if (!settings.CheckUpdates || Updates.IsDev) return;
+            if ((DateTime.UtcNow - settings.UpdateCheckedUtc).Duration() < TimeSpan.FromHours(20))
+            {
+                ShowUpdate(Updates.Parse(settings.LatestVersion));
+                return;
+            }
+        }
+        try
+        {
+            var latest = await Updates.Latest();
+            settings.LatestVersion = latest?.ToString() ?? "";
+            settings.UpdateCheckedUtc = DateTime.UtcNow;
+            TrySave();
+            ShowUpdate(latest);
+            if (asked)
+                UpdateResult.Text = latest is null ? "✗ Son sürüm okunamadı."
+                    : Updates.IsNewer(latest) ? $"Yeni sürüm var: {latest}. Alttaki çubuktan indirme sayfasını açabilirsin."
+                    : Updates.IsDev ? $"Bu bir geliştirme derlemesi; yayımlanan son sürüm {latest}."
+                    : "✓ Son sürümü kullanıyorsun.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            // unasked: offline is normal for a tool that works from a disc or a NAS, so not a word
+            if (asked) UpdateResult.Text = "✗ GitHub'a ulaşılamadı: " + (ex is TaskCanceledException ? "zaman aşımı" : ex.Message);
+        }
+    }
+
+    private void ShowUpdate(Version? latest)
+    {
+        UpdateButton.Visibility = Updates.IsNewer(latest) ? Visibility.Visible : Visibility.Collapsed;
+        UpdateButton.Content = $"Yeni sürüm: {latest}";
+    }
+
+    private void Update_Click(object sender, RoutedEventArgs e) => Shell(Updates.LatestPage);
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        CheckUpdateButton.IsEnabled = false;
+        UpdateResult.Text = "Bakılıyor…";
+        await CheckForUpdate(asked: true);
+        CheckUpdateButton.IsEnabled = true;
+    }
+
+    /// The licence texts travel inside the exe; shown as a text file so they can be searched and saved.
+    private void Licences_Click(object sender, RoutedEventArgs e)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "Arsivci-lisanslar.txt");
+        File.WriteAllText(path, Licences(), new UTF8Encoding(true));
+        Shell(path);
+    }
+
+    internal static string Licences()
+    {
+        static string Read(string name)
+        {
+            using var s = typeof(MainWindow).Assembly.GetManifestResourceStream(name) ?? throw new FileNotFoundException(name);
+            return new StreamReader(s).ReadToEnd().ReplaceLineEndings();
+        }
+        return "ARŞİVCİ" + Environment.NewLine + Environment.NewLine + Read("LICENSE") + Environment.NewLine + Environment.NewLine + Read("THIRD-PARTY-NOTICES.md");
+    }
 
     private static void Shell(string target) => Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
 
@@ -891,7 +1090,7 @@ public partial class MainWindow : FluentWindow
     {
         settings.SourcePath = SourceBox.Text.Trim();
         settings.LibraryPath = LibraryBox.Text.Trim();
-        settings.Save();
+        TrySave();
     }
 
     private bool HasKeys()
@@ -903,10 +1102,12 @@ public partial class MainWindow : FluentWindow
     }
 
     /// Runs one command with the window locked. cancellable: shows Durdur and hands work a token it fires.
-    private async Task Run(string label, Func<CancellationToken, Task> work, bool cancellable = false)
+    /// writes: it changes files, so the window won't close under it without asking.
+    private async Task Run(string label, Func<CancellationToken, Task> work, bool cancellable = false, bool writes = false)
     {
         if (busy) return;
         busy = true;
+        writing = writes;
         cts = new CancellationTokenSource();
         Commands.IsEnabled = DetailBody.IsEnabled = FilterBar.IsEnabled = EmptyHint.IsEnabled = false;
         Progress.Visibility = Visibility.Visible;
@@ -915,17 +1116,53 @@ public partial class MainWindow : FluentWindow
         CancelButton.IsEnabled = true;
         Say(label);
         try { await work(cts.Token); }
-        catch (Exception ex) { Say("Hata: " + ex.Message); }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(ex);
+            Say("Hata: " + ex.Message);
+        }
         finally
         {
-            busy = false;
+            busy = writing = false;
             cts.Dispose();
             cts = null;
             Commands.IsEnabled = DetailBody.IsEnabled = FilterBar.IsEnabled = EmptyHint.IsEnabled = true;
             Progress.Visibility = CancelButton.Visibility = Visibility.Collapsed;
             TransferText.Text = "";
             RefreshView();
+            if (closeWhenDone) Close();
         }
+    }
+
+    // ---------- closing ----------
+
+    /// Closing in the middle of a move would leave half a copy behind and the moved films without their folder art.
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (!writing || sessionEnding || e.Cancel) return;
+        e.Cancel = true;
+        if (!askingToClose && !closeWhenDone) _ = Dispatcher.InvokeAsync(AskToClose);   // a window can't open a dialog while it is closing
+    }
+
+    private async Task AskToClose()
+    {
+        askingToClose = true;
+        var canStop = CancelButton.IsVisible;
+        var answer = await new MessageBox
+        {
+            Title = "İş sürüyor",
+            Content = canStop
+                ? "Arşivci şu anda dosyalarla çalışıyor. Durdurup kapatayım mı?\n\nYarım kalan kopya silinir, kaynağı yerinde kalır. Taşınmış filmlerin klasörleri tamamlanınca pencere kendiliğinden kapanır."
+                : "Arşivci şu anda dosyalarla çalışıyor ve bu iş yarıda bırakılamaz. Bitince kapatayım mı?",
+            PrimaryButtonText = canStop ? "Durdur ve kapat" : "Bitince kapat",
+            CloseButtonText = "Vazgeç",
+        }.ShowDialogAsync();
+        askingToClose = false;
+        if (answer != MessageBoxResult.Primary) return;
+        closeWhenDone = true;
+        if (!writing) Close();   // it finished while the question was open
+        else if (CancelButton is { IsVisible: true, IsEnabled: true }) Cancel_Click(this, new RoutedEventArgs());
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e)
@@ -979,7 +1216,9 @@ public partial class MainWindow : FluentWindow
         DetailBody.Visibility = it is null ? Visibility.Collapsed : Visibility.Visible;
         Responsive(wideFor ?? ActualWidth);
         DetailHint.Visibility = it is null ? Visibility.Visible : Visibility.Collapsed;
-        if (it is not null) SearchBox.Text = it.Parsed.Year is null ? it.Parsed.Title : $"{it.Parsed.Title} {it.Parsed.Year}";
+        if (it is null) return;
+        SearchBox.Text = it.Parsed.Year is null ? it.Parsed.Title : $"{it.Parsed.Title} {it.Parsed.Year}";
+        ShowKind(it);
     }
 
     private int uiQueued;
@@ -1074,6 +1313,11 @@ public partial class MainWindow : FluentWindow
     internal void ListViewForTest() => ListViewButton.IsChecked = true;
     internal void ShowSettingsForTest() => OpenSettings();
     internal void HideSettingsForTest() => SettingsOverlay.Visibility = Visibility.Collapsed;
+    internal void ScrollToEndForTest()
+    {
+        SettingsScroll.ScrollToEnd();
+        DetailBody.ScrollToEnd();
+    }
     private double? wideFor;
     /// Screenshots are drawn at a fixed size whatever the build machine's screen allows the window to be.
     internal void LayoutForTest(double width)

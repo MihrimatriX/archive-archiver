@@ -46,7 +46,8 @@ Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`
 
 ## Özellikler
 
-- **Dosya adını anlar.** `1080p`, `BluRay`, `x265`, `WEB-DL`, `TR Dublaj` gibi etiketleri atar; yılı ve `S01E02` / `1x02` bölüm bilgisini çıkarır. Dosyanın adı sadece `S01E01.mkv` ise dizi adını üst klasörden (`Breaking Bad\Season 1\`) alır.
+- **Dosya adını anlar.** `1080p`, `BluRay`, `x265`, `WEB-DL`, `TR Dublaj` gibi etiketleri atar; yılı ve bölüm bilgisini çıkarır: `S01E02`, `1x02`, `1. Sezon 3. Bölüm`, `S01B03`. Dosyanın adı sadece `S01E01.mkv` ya da `3. Bölüm.mp4` ise dizi adını ve sezonu üst klasörden (`Breaking Bad\Season 1\`, `Gibi 2. Sezon\`) alır.
+- **Yanlış okursa düzeltirsin.** Sağ paneldeki **Film mi, dizi mi?** bölümünde dosyanın film mi dizi mi olduğunu, sezonunu ve bölümünü değiştirebilirsin. Adında sezon yazmayan bölümlerde (`Kurtlar Vadisi 12. Bölüm`) 1. sezon varsayılır ve dosya **Kontrol et** ile işaretlenir.
 - **Doğru eşleşmeyi seçer.** Başlık benzerliğine, yıla ve popülerliğe bakar: `12 Monkeys` dosyası 2026 yapımı bir kısa filmle değil, 1995 filmiyle eşleşir. Yanlış eşleşen bir dosyayı sağ panelden arayıp düzeltebilirsin; düzeltme dizinin tüm bölümlerine uygulanır.
 - **Adım adım yönlendirir.** Üstteki *1 Tara › 2 Eşleştir › 3 Uygula* çubuğu nerede olduğunu gösterir; mavi düğme hep sıradaki adımı yapar. Klasörü pencereye sürükleyip bırakmak da kaynak olarak seçip tarar.
 - **Filtreler.** Listenin üstündeki çipler *Kontrol et*, *Kopya*, *Bulunamadı*, *Hata*, *Dahil değil* ve *Taşındı* dosyaları sayılarıyla ayırır; arama kutusu ada göre süzer. *Hepsini dahil et* görünen dosyaları tek seferde işaretler.
@@ -60,6 +61,7 @@ Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`
   - Her taşıma `_arsivci_kayit.txt` dosyasına kaydedilir.
   - Farklı sürücüye taşırken önce `.arsivci-part` uzantılı bir kopya yazar, boyutunu (istersen SHA-256 özetini) kaynakla karşılaştırır, ancak ondan sonra kaynağı siler. İşlem yarıda kalırsa ya da *Durdur*'a basarsan yarım kopya silinir, kaynak yerinde durur.
   - Büyük taşımalarda durum çubuğu ilerlemeyi, hızı ve kalan süreyi gösterir.
+  - Taşıma sürerken pencereyi kapatırsan önce sorar; durdurursan yarım kopyayı temizleyip öyle kapanır.
 - **Kopyaları yakalar.** Aynı film (ya da dizide aynı bölüm) kütüphanede zaten varsa veya bu taramada birden fazla dosya varsa kart **Kopya** ile işaretlenir; sağ panel iki dosyanın çözünürlük, HDR, ses ve boyut bilgisini yan yana gösterir. İstemediğinin işaretini kaldırman yeter.
 - **Dosya adlarına dokunmaz.** Uygulama yalnızca klasörü belirler. Videoyla aynı adı taşıyan altyazılar (`.srt`, `.ass`, `.sub/.idx`, `.vtt`…) videoyla birlikte taşınır.
 - **Okunur klasör adları.** Orijinal ad Latin alfabesindeyse klasör onu kullanır (`Le Fabuleux Destin d'Amélie Poulain`). Değilse İngilizce adı kullanır, böylece Korece ya da Hintçe bir başlık da okunabilir kalır.
@@ -93,7 +95,7 @@ Her klasörde ayrıca gizli `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png`
    - Sarı **Kontrol et** ve **Kopya** çipleriyle yalnızca bakman gerekenleri listele.
    - Hedef yollarını görmek için sağ üstten **Liste** görünümüne geçebilirsin.
 6. **3 Uygula** (Ctrl+Enter): onay verdiğinde dosyaları taşır, afişleri indirir; ikonları, `Bilgi.html` sayfalarını, DVD/Blu-ray kapaklarını ve `Kütüphane.html`'i oluşturur. Taşıma sürerken **Durdur** (Esc) sıradaki dosyaya geçmeden durur.
-7. **Kütüphane › Son Uygula'yı geri al**: kütüphanedeki son Uygula'yı geri alır; dosyalar eski yerine döner, indirilen altyazılar ve boşalan klasörler silinir. Eski yerinde aynı adlı dosya varsa o dosyaya dokunulmaz.
+7. **Kütüphane › Son Uygula'yı geri al**: kütüphanedeki son Uygula'yı geri alır; dosyalar eski yerine döner, indirilen altyazılar ve boşalan klasörler silinir. Eski yerinde aynı adlı dosya varsa o dosyaya dokunulmaz. Bir dosya geri taşınamazsa (oynatıcıda açık, eski sürücü takılı değil) ötekiler yine döner; *Geri al* bir sonraki seferde yalnızca kalanları dener.
 
 Kısayollar: F5 tara · F6 eşleştir · Ctrl+Enter sıradaki adım · Ctrl+F filtrele · Boşluk dahil et/çıkar · Ctrl+L günlük · Ctrl+, ayarlar · Esc durdur/kapat.
 
@@ -112,6 +114,10 @@ Anahtarların hepsi ücretsiz. En az **TMDb** ya da **OMDb** gerekli; en iyi son
 
 **Bilgi dili** *Türkçe* seçiliyken Türkçe konu özeti olmayan yapımlarda İngilizce özet kullanılır. Ayarlar `%APPDATA%\ArchiveArchiver\settings.json` dosyasında saklanır; API anahtarları bu Windows kullanıcısına özel olarak şifrelenir (DPAPI). Eski sürümlerin düz metin anahtarları okunur ve ilk kayıtta şifrelenir. Dosyayı başka bir bilgisayara taşırsan anahtarları yeniden girmen gerekir.
 
+Ayar dosyası bozulursa (ör. elektrik kesintisi) Arşivci bir önceki kaydı (`settings.yedek.json`) kullanır ve bunu söyler.
+
+**Yeni sürüm bildirimi:** Arşivci açılışta, günde en çok bir kez GitHub'a son sürüm numarasını sorar ve yenisi varsa durum çubuğunda gösterir. Kendiliğinden hiçbir şey indirmez, dosyaların hakkında bilgi göndermez. **Ayarlar › Hakkında**'dan kapatabilirsin.
+
 ## Disk hazırlama
 
 **Disk hazırla** ile bir klasör seçtiğinde Arşivci şunları yapar:
@@ -128,6 +134,8 @@ Diske klasörün **kendisini değil, içindekileri** kök dizine yaz.
 - **Kayıt dosyası:** `_arsivci_kayit.txt` her satırda `tarih ⇥ nereden ⇥ nereye` tutar; indirilen altyazılar `#made ⇥ yol` satırıyla yazılır. *Geri al* da buradan okur, ama kayıtta ne yazarsa yazsın yalnızca bu kütüphanenin içindeki video ve altyazılara dokunur.
 - **`.arsivci.json`:** her film/dizi klasöründeki gizli dosya; TMDb kimliğini, bilgileri ve rozetleri tutar. *İkonları yenile* ve `Kütüphane.html` bundan okur, API'ye tekrar sormaz. Eski sürümlerin klasörleri ilk yenilemede bu dosyayı alır.
 - **Aynı anda tek pencere açılır.** İki pencere aynı ayarları paylaşıp aynı dosyaları taşımaya çalışabilirdi.
+- **Beklenmeyen hatalar** `%APPDATA%\ArchiveArchiver\hata.txt` dosyasına yazılır. Dosya bilgisayarında kalır; hata bildirirken eklersen önce içindeki klasör ve dosya adlarına bak.
+- **Exe'yi doğrulama:** v1.5.0'dan itibaren her exe'nin bu depoda derlendiğini gösteren imzalı bir kaydı var: `gh attestation verify Arsivci-1.5.0-win-x64.exe --repo MihrimatriX/archive-archiver`. Güvenlik açığı bildirmek için: [SECURITY.md](SECURITY.md).
 
 ## Kaynaktan derleme
 
@@ -137,7 +145,7 @@ Diske klasörün **kendisini değil, içindekileri** kök dizine yaz.
 dotnet publish -c Release -o publish
 ```
 
-Komut `publish\ArchiveArchiver.exe` dosyasını üretir. Bu tek dosyanın içinde .NET, WPF ve MediaInfo vardır. Paketlerden birinde bilinen yüksek ya da kritik bir güvenlik açığı varsa derleme durur (NuGet denetimi, `NU1903` / `NU1904`).
+Komut `publish\ArchiveArchiver.exe` dosyasını üretir. Sürüm numarası vermediğin için kendini "geliştirme derlemesi" sayar ve yeni sürüm aramaz; denemek için `-p:Version=1.4.0` ekle. Bu tek dosyanın içinde .NET, WPF ve MediaInfo vardır. Paketlerden birinde bilinen yüksek ya da kritik bir güvenlik açığı varsa derleme durur (NuGet denetimi, `NU1903` / `NU1904`).
 
 ### Kendi kendini test
 
@@ -164,7 +172,7 @@ Pencerenin tamamını gerçek dosyalarına dokunmadan denemek için. `%TEMP%\ars
 
 ### Sürüm çıkarma
 
-`main`'e her push yeni bir sürüm çıkarır. [Release workflow'u](.github/workflows/release.yml) exe'yi derler, self-test'leri (2 saniyelik bir test videosuyla dosya testleri dahil) çalıştırır; hepsi geçerse son `v*` etiketinin bir sonraki yamasını (`v1.3.0` → `v1.3.1`) etiketler, release'i oluşturur ve `Arsivci-1.3.1-win-x64.exe` dosyasını ekler. Testlerden biri kalırsa sürüm çıkmaz.
+`main`'e her push yeni bir sürüm çıkarır; yalnızca exe'ye girmeyen dosyalar (tanıtım sayfası, README'ler, hata formu) değiştiyse çıkarmaz. [Release workflow'u](.github/workflows/release.yml) exe'yi derler, self-test'leri (2 saniyelik bir test videosuyla dosya testleri dahil) çalıştırır; hepsi geçerse son `v*` etiketinin bir sonraki yamasını (`v1.3.0` → `v1.3.1`) etiketler, release'i oluşturur ve `Arsivci-1.3.1-win-x64.exe` dosyasını ekler. Sürüm notu commit mesajlarından oluşur. Testlerden biri kalırsa sürüm çıkmaz.
 
 Commit mesajında (squash merge'de PR başlığında):
 

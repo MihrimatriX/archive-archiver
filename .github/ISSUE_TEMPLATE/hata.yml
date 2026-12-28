@@ -1,0 +1,34 @@
+name: Hata bildir / Bug report
+description: Bir şey beklediğin gibi çalışmadı / Something didn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Güvenlik açığıysa buraya yazma, [özel bildirim formunu](https://github.com/MihrimatriX/archive-archiver/security/advisories/new) kullan.
+        API anahtarlarını hiçbir yere yapıştırma. / Never paste your API keys.
+  - type: input
+    id: version
+    attributes:
+      label: Sürüm / Version
+      description: Ayarlar › Hakkında
+      placeholder: 1.5.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: Ne yaptın, ne oldu, ne bekliyordun? / What did you do, what happened, what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: filename
+    attributes:
+      label: Dosya adı (eşleştirme sorunuysa) / File name (for a wrong match)
+      placeholder: Leyla ile Mecnun 1.Sezon 3.Bölüm.mkv
+  - type: textarea
+    id: log
+    attributes:
+      label: Günlük ya da hata.txt / Log or hata.txt
+      description: "%APPDATA%\\ArchiveArchiver\\hata.txt. İçinde klasör ve dosya adların olabilir; göndermeden önce bak. / It may contain your folder and file names; check it first."
+      render: text

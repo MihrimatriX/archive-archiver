@@ -53,7 +53,8 @@ Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png
 
 ## Features
 
-- **Understands release names.** Strips tags like `1080p`, `BluRay`, `x265`, `WEB-DL` and `TR Dublaj`, and extracts the year and the `S01E02` / `1x02` episode number. If a file is just `S01E01.mkv`, the show name comes from the parent folder (`Breaking Bad\Season 1\`).
+- **Understands release names.** Strips tags like `1080p`, `BluRay`, `x265`, `WEB-DL` and `TR Dublaj`, and extracts the year and the episode: `S01E02`, `1x02`, `Season 1 Episode 3`, and the Turkish `1. Sezon 3. Bölüm` and `S01B03`. If a file is just `S01E01.mkv` or `3. Bölüm.mp4`, the show name and season come from the parent folder (`Breaking Bad\Season 1\`).
+- **Lets you correct a misread name.** **Film mi, dizi mi?** (Film or series?) in the side panel changes whether a file is a film or an episode, and its season and episode number. An episode without a season in its name (`Kurtlar Vadisi 12. Bölüm`) is taken as season 1 and flagged **Kontrol et** (Check).
 - **Picks the right match.** Weighs title similarity, year and popularity, so a `12 Monkeys` file matches the 1995 film rather than a 2026 short. If a match is wrong, search for the right one in the side panel; for a show, the fix applies to every episode.
 - **Guides you step by step.** The *1 Tara › 2 Eşleştir › 3 Uygula* (Scan › Match › Apply) bar at the top shows where you are, and the blue button always does the next step. Dropping a folder on the window makes it the source and scans it.
 - **Filters.** Chips above the list separate the files to check, copies, not found, errors, unticked and moved ones, with counts; the search box filters by name. *Hepsini dahil et* (Include all) ticks or unticks every file shown.
@@ -67,6 +68,7 @@ Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png
   - Logs every move to `_arsivci_kayit.txt`.
   - Moves across drives write a `.arsivci-part` copy first, compare its size (and, if you ask, its SHA-256) with the source, and only then delete the source. If the move is interrupted or you press *Durdur* (Stop), the partial copy is removed and the source stays.
   - Big moves show progress, speed and time left in the status bar.
+  - Closing the window during a move asks first; if you stop, the partial copy is cleaned up before it closes.
 - **Spots copies.** If the same film (or the same episode of a show) is already in the library, or more than one file of it is in this scan, the card is flagged **Kopya** (Copy); the side panel shows resolution, HDR, audio and size of both. Untick the one you don't want.
 - **Keeps file names.** Only the folder is decided; the video keeps its own name. Subtitles named after the video (`.srt`, `.ass`, `.sub/.idx`, `.vtt`…) move with it.
 - **Readable folder names.** The original title is used when it is in Latin script (`Le Fabuleux Destin d'Amélie Poulain`); otherwise the English title, so a Korean or Hindi title stays readable.
@@ -102,7 +104,7 @@ Each folder also gets hidden `folder.ico`, `folder.jpg`, `fanart.jpg`, `logo.png
    - The yellow **Kontrol et** (Check) and **Kopya** (Copy) chips list only the files worth a look.
    - Switch to the **list** view (top right) to see the target paths.
 6. **3 Uygula** (Apply, Ctrl+Enter) asks for confirmation, then moves the files, downloads the artwork and creates the icons, `Bilgi.html` pages, DVD/Blu-ray covers and `Kütüphane.html`. While it moves, **Durdur** (Stop, Esc) stops before the next file.
-7. **Kütüphane › Son Uygula'yı geri al** (Library › Undo last Apply) reverts the library's last Apply: files go back, downloaded subtitles and emptied folders are removed. A file whose old place is taken stays where it is.
+7. **Kütüphane › Son Uygula'yı geri al** (Library › Undo last Apply) reverts the library's last Apply: files go back, downloaded subtitles and emptied folders are removed. A file whose old place is taken stays where it is. If a file can't go back (open in a player, old drive not plugged in), the others still do, and the next Undo tries only what is left.
 
 Shortcuts: F5 scan · F6 match · Ctrl+Enter next step · Ctrl+F filter · Space include/exclude · Ctrl+L log · Ctrl+, settings · Esc stop/close.
 
@@ -121,6 +123,10 @@ All keys are free. At least **TMDb** or **OMDb** is required; all three together
 
 With **Bilgi dili** (Info language) set to *Türkçe*, titles without a Turkish plot summary fall back to the English one. Settings are stored in `%APPDATA%\ArchiveArchiver\settings.json`; API keys are encrypted for your Windows user (DPAPI). Plain-text keys from older versions are read and encrypted on the next save. Moved to another PC, the file's keys must be entered again.
 
+If the settings file gets damaged (a power cut, say), Arşivci falls back to the previous save (`settings.yedek.json`) and tells you.
+
+**Update notice:** on start, at most once a day, Arşivci asks GitHub for the latest version number and shows it in the status bar if it is newer. It downloads nothing by itself and sends nothing about your files. Turn it off under **Ayarlar › Hakkında** (Settings › About).
+
 ## Disc prep
 
 When you pick a folder with **Disk hazırla** (Prepare disc), Arşivci:
@@ -137,6 +143,8 @@ Burn the folder's **contents**, not the folder itself, to the root of the disc.
 - **Log file:** each line of `_arsivci_kayit.txt` holds `date ⇥ from ⇥ to`; downloaded subtitles are written as `#made ⇥ path`. *Geri al* (Undo) reads it, but whatever the log says it only touches videos and subtitles inside this library.
 - **`.arsivci.json`:** a hidden file in each film/show folder with its TMDb id, details and badges. *İkonları yenile* (Refresh) and `Kütüphane.html` read it instead of asking the APIs again. Folders from older versions get one on their first refresh.
 - **Only one window at a time.** Two windows could share the settings and try to move the same files.
+- **Unexpected errors** go to `%APPDATA%\ArchiveArchiver\hata.txt`. The file stays on your PC; before attaching it to a bug report, check the folder and file names in it.
+- **Verifying the exe:** from v1.5.0 on, every exe has a signed record that it was built in this repository: `gh attestation verify Arsivci-1.5.0-win-x64.exe --repo MihrimatriX/archive-archiver`. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Building from source
 
@@ -146,7 +154,7 @@ Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 dotnet publish -c Release -o publish
 ```
 
-This produces `publish\ArchiveArchiver.exe`, a single file with .NET, WPF and MediaInfo inside. The build stops if a package has a known high or critical vulnerability (NuGet audit, `NU1903` / `NU1904`).
+This produces `publish\ArchiveArchiver.exe`, a single file with .NET, WPF and MediaInfo inside. Without a version number it counts as a development build and doesn't look for updates; add `-p:Version=1.4.0` to try that. The build stops if a package has a known high or critical vulnerability (NuGet audit, `NU1903` / `NU1904`).
 
 ### Self-test
 
@@ -171,7 +179,7 @@ Try the whole window without touching your real files. It builds a fake download
 
 ### Releasing
 
-Every push to `main` publishes a new release. The [release workflow](.github/workflows/release.yml) builds the exe and runs the self-tests (including the file tests, on a 2-second test video); if they all pass it tags the next patch after the last `v*` tag (`v1.3.0` → `v1.3.1`), creates the release and attaches `Arsivci-1.3.1-win-x64.exe`. If a test fails, nothing is released.
+Every push to `main` publishes a new release, unless it only changes files outside the exe (the web page, READMEs, the issue form). The [release workflow](.github/workflows/release.yml) builds the exe and runs the self-tests (including the file tests, on a 2-second test video); if they all pass it tags the next patch after the last `v*` tag (`v1.3.0` → `v1.3.1`), creates the release and attaches `Arsivci-1.3.1-win-x64.exe`. The release notes are made from the commit messages. If a test fails, nothing is released.
 
 In the commit message (the PR title, for a squash merge):
 

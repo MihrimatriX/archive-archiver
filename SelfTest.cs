@@ -35,7 +35,12 @@ public static class SelfTest
         Check(MetadataService.Web("http://assets.fanart.tv/a.jpg") == "https://assets.fanart.tv/a.jpg" && MetadataService.Web("https://x.org/a.jpg") == "https://x.org/a.jpg"
               && MetadataService.Web(@"\\sunucu\pay\a.jpg") is null && MetadataService.Web("file:///C:/a.jpg") is null && MetadataService.Web("N/A") is null, "resim adresi süzgeci");
         Check(Organizer.FolderName(new Meta { Title = "???", OriginalTitle = "...", TmdbId = 7 }) == "TMDb 7", "adı boş kalan klasör");
+        Check(Updates.Parse("v1.10.2") == new Version(1, 10, 2) && Updates.Parse("v1.5.0-beta") is null && Updates.Parse(null) is null
+              && !Updates.IsNewer(null), "sürüm etiketi okunamadı");
+        Check(MainWindow.Licences() is var licences && licences.Contains("Ahmet Faruk Uzunkaya") && licences.Contains("MediaInfoLib"), "lisans metinleri exe'nin içinde değil");
+        SettingsTest();
         await UndoGuardTest();
+        await UndoRetryTest();
         await MoverTest();
         UiSmokeTest();
         if (sampleVideo is null) return;
@@ -135,8 +140,8 @@ public static class SelfTest
             await Organizer.Decorate(udir, meta, null);
             var run = Organizer.LastRun(ulog);
             Check(run is { Moves.Count: 1, Created.Count: 1 }, "son çalıştırma kayıttan okunamadı");
-            var skipped = await Organizer.Undo(ulog, lib2, run!.Value.Id, run.Value.Moves, run.Value.Created);
-            Check(skipped.Count == 0 && File.Exists(back) && !Directory.Exists(udir), "geri alma dosyayı döndürmedi ya da klasörü silmedi");
+            var undo = await Organizer.Undo(ulog, lib2, run!.Value.Id, run.Value.Moves, run.Value.Created);
+            Check(undo is { Skipped.Count: 0, Failed.Count: 0, Leftover.Count: 0 } && File.Exists(back) && !Directory.Exists(udir), "geri alma dosyayı döndürmedi ya da klasörü silmedi");
             Check(Organizer.LastRun(ulog) is null, "aynı çalıştırma iki kez geri alınabiliyor");
         }
         finally { Wipe(root); }
@@ -184,6 +189,8 @@ public static class SelfTest
         "Breaking.Bad.S02E05.720p.mkv",                             // other season -> Season 02 next to Season 01
         "Yeşil.Yol.1999.mkv",                                       // Turkish title (The Green Mile), ş in the name
         "Kurtlar Vadisi Irak 2006.avi",                             // Turkish film, dotless ı
+        "Leyla ile Mecnun 1.Sezon 3.Bölüm.mp4",                      // Turkish episode name -> Season 01
+        "Kurtlar Vadisi 12. Bölüm.mp4",                              // no season in the name -> season 1, Kontrol et
     ];
 
     /// Decorate marks folders read-only and desktop.ini system/hidden; clear that or Delete refuses.
@@ -289,13 +296,78 @@ public static class SelfTest
             var video = Make("ozel.mp4");                // a video, but not in the library
             var tool = Make(@"arsiv\arac.exe");          // in the library, but not a video
             var mine = Make(@"arsiv\Film.tr.srt");
-            var skipped = await Organizer.Undo(Path.Combine(root, "log.txt"), lib, "x",
+            var (skipped, _, _) = await Organizer.Undo(Path.Combine(root, "log.txt"), lib, "x",
                 [(Path.Combine(root, "calinan.mp4"), video), (Path.Combine(root, "calisan.exe"), tool), (Path.Combine(root, "b.mp4"), Path.Combine(lib, "..", "ozel.mp4"))],
                 [outside, notes, mine]);
             Check(skipped.Count == 5 && File.Exists(outside) && File.Exists(notes) && File.Exists(video) && File.Exists(tool) && !File.Exists(mine),
                   "geri alma kütüphane dışına dokundu: " + string.Join(", ", skipped));
         }
         finally { Wipe(root); }
+    }
+
+    /// One file that can't go back (open in a player) must neither stop the others nor use up the undo.
+    private static async Task UndoRetryTest()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-tekrar-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        try
+        {
+            var lib = Path.Combine(root, "arsiv");
+            var log = Path.Combine(root, "log.txt");
+            string Old(string name) => Path.Combine(root, "eski", name);
+            string New(string name) => Path.Combine(lib, Path.GetFileNameWithoutExtension(name), name);
+            void Moved(string name)   // as Uygula leaves it: the file in the library, a line in the log
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(New(name))!);
+                File.WriteAllText(New(name), name);
+                File.AppendAllText(log, $"2026-01-01 10:00\t{Old(name)}\t{New(name)}{Environment.NewLine}");
+            }
+            async Task<Organizer.UndoResult> Undo()
+            {
+                var r = Organizer.LastRun(log)!.Value;
+                return await Organizer.Undo(log, lib, r.Id, r.Moves, r.Created);
+            }
+
+            Organizer.StartRun(log);
+            Moved("once.mkv");
+            Organizer.StartRun(log);
+            foreach (var n in new[] { "a.mkv", "b.mkv", "c.mkv" }) Moved(n);
+            using (new FileStream(New("b.mkv"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var first = await Undo();
+                Check(first is { Failed.Count: 1, Skipped.Count: 0 } && File.Exists(Old("a.mkv")) && File.Exists(Old("c.mkv")) && File.Exists(New("b.mkv")),
+                      "açık bir dosya öteki dosyaların geri alınmasını engelledi");
+            }
+            Check(Organizer.LastRun(log) is { Retry: true, Moves: [var left] } && left.To == New("b.mkv"), "geri alınamayan dosya yeniden denenemiyor");
+            Check(await Undo() is { Failed.Count: 0 } && File.Exists(Old("b.mkv")) && !Directory.Exists(Path.GetDirectoryName(New("b.mkv"))), "ikinci geri alma dosyayı döndürmedi");
+            Check(Organizer.LastRun(log) is { Retry: false, Moves: [var before] } && before.To == New("once.mkv"), "geri alma bir önceki çalıştırmaya geçmedi");
+            Organizer.Forget(log, Organizer.LastRun(log)!.Value.Id);
+            Check(Organizer.LastRun(log) is null && File.Exists(New("once.mkv")), "bırakılan çalıştırma hâlâ geri alınmak isteniyor");
+        }
+        finally { Wipe(root); }
+    }
+
+    /// A settings.json cut short by a power failure: the previous save takes over; without one the damaged file is kept aside.
+    private static void SettingsTest()
+    {
+        var old = Settings.FilePath;
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "arsivci-ayar-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        Settings.FilePath = Path.Combine(root, "settings.json");
+        try
+        {
+            Check(Settings.Load() is { Notice: null, TmdbKey: "" }, "ilk açılışta ayar uyarısı çıktı");
+            new Settings { TmdbKey = "bir" }.Save();
+            new Settings { TmdbKey = "iki" }.Save();
+            Check(Settings.Load() is { Notice: null, TmdbKey: "iki" }, "ayarlar geri okunamadı");
+            File.WriteAllBytes(Settings.FilePath, new byte[200]);
+            Check(Settings.Load() is { Notice: not null, TmdbKey: "bir" }, "bozuk ayar dosyası yedekten geri gelmedi");
+            foreach (var f in Directory.GetFiles(root)) File.WriteAllText(f, "{ yarım");
+            Check(Settings.Load() is { Notice: not null, TmdbKey: "" } && File.Exists(Path.Combine(root, "settings.bozuk.json")), "bozuk ayar dosyası saklanmadı");
+        }
+        finally
+        {
+            Settings.FilePath = old;
+            Wipe(root);
+        }
     }
 
     private sealed class Sync(Action<long> report) : IProgress<long>
@@ -315,6 +387,10 @@ public static class SelfTest
             w.ShowSettingsForTest();
             w.TmdbBox.Password = "anahtar";
             Check(w.TmdbBox.Password == "anahtar", "Ayarlar'daki şifre kutusu değeri tutmuyor");
+            w.SelectForTest(1);   // Breaking.Bad.S01E01
+            Check(w.KindSeries.IsChecked == true && w.SeasonBox.Text == "1" && w.EpisodeBox.Text == "1", "sezon ve bölüm kutuları dolmadı");
+            w.SelectForTest(0);
+            Check(w.KindFilm.IsChecked == true && w.EpisodeBox.Text == "", "film seçilince tür kutusu değişmedi");
             w.Close();
         }
         finally
@@ -346,12 +422,18 @@ public static class SelfTest
         w.SelectForTest(3);
         await Settle();
         Snap(w, Path.Combine(folder, "3-secili.png"));
+        w.ScrollToEndForTest();
+        await Settle();
+        Snap(w, Path.Combine(folder, "3b-duzelt.png"));
         w.ListViewForTest();
         await Settle();
         Snap(w, Path.Combine(folder, "4-liste.png"));
         w.ShowSettingsForTest();
         await Settle();
         Snap(w, Path.Combine(folder, "5-ayarlar.png"));
+        w.ScrollToEndForTest();
+        await Settle();
+        Snap(w, Path.Combine(folder, "5b-hakkinda.png"));
         w.Width = 900;
         w.HideSettingsForTest();
         w.LayoutForTest(900);

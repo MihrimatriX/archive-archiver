@@ -1,6 +1,7 @@
 # Push to main  ->  builds the single-file exe, self-tests it and publishes the next release: the last v* tag plus one
 #                  patch (v1.3.0 -> v1.3.1). "#minor" or "#major" in the commit message bumps that part instead
-#                  (v1.4.0, v2.0.0); "[skip release]" builds and tests without releasing.
+#                  (v1.4.0, v2.0.0); "[skip release]" builds and tests without releasing. A push that only touches
+#                  files outside the exe (the page, READMEs, issue forms) starts nothing: see paths-ignore.
 # git tag v1.5.0 && git push origin v1.5.0  ->  same, with exactly that version.
 # Pull request / manual run  ->  same build + self-test; the exe and screenshots are kept as artifacts.
 #
@@ -11,6 +12,13 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore:   # not looked at for tags. LICENSE and THIRD-PARTY-NOTICES.md are inside the exe, so they do count.
+      - 'docs/**'
+      - 'README*.md'
+      - 'SECURITY.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/dependabot.yml'
+      - '.github/workflows/codeql.yml'
   pull_request:
   workflow_dispatch:
 
@@ -133,10 +141,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write       # for the attestation: proves to Sigstore which workflow is signing
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Arsivci-win-x64
+
+      # A signed record that this exe came out of this repository's workflow, at this commit. Anyone can check it:
+      #   gh attestation verify Arsivci-1.5.0-win-x64.exe --repo MihrimatriX/archive-archiver
+      - name: Attest the exe
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: '*.exe'
 
       - name: Publish release
         env:
@@ -150,5 +167,14 @@ jobs:
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" "$exe" --clobber
           else
-            gh release create "$tag" "$exe" --target "$GITHUB_SHA" --title "Arşivci $tag" --generate-notes
+            # GitHub's own notes only list pull requests; what was pushed straight to main is told by its commit messages.
+            # They go from file to argument, never into the script.
+            : > notes.md
+            prev=$(gh release view --json tagName --jq .tagName 2> /dev/null || true)
+            if [ -n "$prev" ]; then
+              gh api "repos/$GH_REPO/compare/$prev...$GITHUB_SHA" --jq '.commits | reverse | .[] | select(.parents | length < 2)
+                | .commit.message | split("\n") | "### " + .[0] + "\n" + (.[1:] | join("\n")) + "\n"' > raw.md
+              sed -E '/^(co-authored-by|signed-off-by):/Id; /^### /s/ ?(#minor|#major|\[skip release\])//g' raw.md > notes.md
+            fi
+            gh release create "$tag" "$exe" --target "$GITHUB_SHA" --title "Arşivci $tag" --notes "$(cat notes.md)" --generate-notes
           fi

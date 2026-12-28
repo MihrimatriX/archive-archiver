@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows.Media;
 
 namespace ArchiveArchiver;
@@ -57,7 +58,8 @@ public class Meta
 public class MediaItem : INotifyPropertyChanged
 {
     public required string SourcePath { get; init; }
-    public required ParsedName Parsed { get; init; }
+    /// What the file name says; the detail pane's "Film mi, dizi mi?" replaces it when the name was misread.
+    public required ParsedName Parsed { get; set { Set(ref field, value); OnPropertyChanged(nameof(KindText)); OnPropertyChanged(nameof(Title)); } }
     public long Size { get; init; }
 
     public string FileName => Path.GetFileName(SourcePath);
@@ -140,10 +142,21 @@ public class Settings
     public bool DownloadSubtitles { get; set; }
     /// ISO 639-1 codes in order of preference, comma separated: "tr,en".
     public string SubtitleLanguages { get; set; } = "tr";
+    /// Ask GitHub once a day whether there is a newer release. Only a notice: nothing is downloaded.
+    public bool CheckUpdates { get; set; } = true;
+    public DateTime UpdateCheckedUtc { get; set; }
+    public string LatestVersion { get; set; } = "";
+
+    /// Set by Load when the file was damaged: what the window tells the user about it.
+    [JsonIgnore] public string? Notice { get; private set; }
 
     // --deneme points this at a throwaway copy
     public static string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ArchiveArchiver", "settings.json");
+
+    /// The settings before the last save; Load falls back to them.
+    private static string BackupPath => Path.ChangeExtension(FilePath, ".yedek.json");
+    private static string DamagedPath => Path.ChangeExtension(FilePath, ".bozuk.json");
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private const string Protected = "dpapi:";
@@ -151,20 +164,37 @@ public class Settings
     /// API keys are stored encrypted for this Windows user (DPAPI); settings.json from older versions held them as
     /// plain text and is read as before, then encrypted on the next save. A file copied from another user or PC
     /// can't be decrypted: those keys come back empty and Ayarlar asks for them again.
+    /// A damaged file (power cut, disk error) is replaced by the previous save; if that is no good either, it is set
+    /// aside as settings.bozuk.json rather than overwritten by the next save. Notice says which of the two happened.
     public static Settings Load()
     {
+        if (!File.Exists(FilePath) && !File.Exists(BackupPath)) return new();   // first start
+        try { return Read(FilePath); }
+        catch (Exception) { }   // whatever is wrong with it, the backup is next
         try
         {
-            var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new();
-            s.TmdbKey = Unprotect(s.TmdbKey);
-            s.OmdbKey = Unprotect(s.OmdbKey);
-            s.FanartKey = Unprotect(s.FanartKey);
-            s.OpenSubtitlesKey = Unprotect(s.OpenSubtitlesKey);
+            var s = Read(BackupPath);
+            s.Notice = "Ayar dosyası okunamadı; ayarlar önceki kayıttan geri yüklendi. Ayarlar'a bir göz at.";
             return s;
         }
-        catch { return new(); }
+        catch (Exception) { }
+        try { if (File.Exists(FilePath)) File.Copy(FilePath, DamagedPath, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return new() { Notice = "Ayar dosyası bozulmuş ve yedeği de okunamadı; API anahtarlarını yeniden girmen gerekiyor." };
     }
 
+    private static Settings Read(string path)
+    {
+        var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? throw new JsonException("boş ayar dosyası");
+        s.TmdbKey = Unprotect(s.TmdbKey);
+        s.OmdbKey = Unprotect(s.OmdbKey);
+        s.FanartKey = Unprotect(s.FanartKey);
+        s.OpenSubtitlesKey = Unprotect(s.OpenSubtitlesKey);
+        return s;
+    }
+
+    /// Written next to the old file and swapped in, so a crash or power cut leaves the old settings or the new ones,
+    /// never half a file. The old file becomes the backup.
     public void Save()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
@@ -173,7 +203,14 @@ public class Settings
         onDisk.OmdbKey = Protect(OmdbKey);
         onDisk.FanartKey = Protect(FanartKey);
         onDisk.OpenSubtitlesKey = Protect(OpenSubtitlesKey);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(onDisk, Json));
+        var tmp = FilePath + ".tmp";
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(fs, onDisk, Json);
+            fs.Flush(true);   // on the disk before it takes the old file's place
+        }
+        if (File.Exists(FilePath)) File.Replace(tmp, FilePath, BackupPath, ignoreMetadataErrors: true);
+        else File.Move(tmp, FilePath);
     }
 
     private static readonly byte[] Entropy = "ArchiveArchiver.Settings"u8.ToArray();
