@@ -46,7 +46,6 @@
     --k: 1.72px;           /* one millimetre of a case spine */
   }
   * { box-sizing: border-box; margin: 0; }
-  html { scroll-behavior: smooth; scroll-padding-top: 24px; }
   body { background: var(--paper); color: var(--ink); font: 400 18px/1.55 var(--body); -webkit-text-size-adjust: 100%; }
   img { display: block; max-width: 100%; height: auto; }
   a { color: var(--blue); text-underline-offset: .18em; }
@@ -55,7 +54,6 @@
   .wrap { max-width: 1280px; margin: 0 auto; padding-inline: var(--gutter); }
   h1, h2 { font-family: var(--display); font-weight: 800; letter-spacing: -.005em; line-height: 1; text-wrap: balance; }
   h2 { font-size: clamp(2.6rem, 5.4vw, 4.4rem); }
-  h3 { font-size: 1.2rem; font-weight: 700; line-height: 1.3; }
   .lede { margin-top: 18px; max-width: 38em; color: var(--soft); font-size: 1.12rem; text-wrap: pretty; }
   code { font-family: var(--mono); font-size: .86em; overflow-wrap: anywhere; }
   section { padding-block: clamp(72px, 10vw, 128px); }
@@ -103,68 +101,43 @@
   .edge .to { color: var(--amber); font-weight: 600; }
 
   /* ---------- the window ---------- */
-  .shot { margin-top: 44px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: 0 30px 60px -30px rgba(20, 22, 27, .35); }
-  .steps { list-style: none; padding: 0; margin-top: 48px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px clamp(24px, 4vw, 56px); }
-  .steps li { border-top: 4px solid var(--ink); padding-top: 14px; }
-  .steps h3 { font-size: 1.35rem; }
-  .steps p { margin-top: 6px; color: var(--soft); }
-  kbd { font: 600 .82em var(--mono); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; background: var(--mist); color: var(--ink); white-space: nowrap; }
+  .shot { margin-top: 40px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: 0 30px 60px -30px rgba(20, 22, 27, .35); }
 
-  /* ---------- what lands in the folder ---------- */
-  .made { background: var(--mist); }
-  .made .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px clamp(32px, 6vw, 88px); margin-top: 48px; align-items: start; }
-  dl.files { display: grid; }
-  dl.files div { padding: 16px 0; border-top: 1px solid var(--line); }
-  dl.files div:last-child { border-bottom: 1px solid var(--line); }
-  dl.files dt { font-family: var(--mono); font-size: .95rem; font-weight: 600; }
-  dl.files dd { margin-top: 4px; color: var(--soft); }
-  .insert { display: grid; gap: 10px; }
-  .insert + .insert { margin-top: 36px; }
+  /* ---------- the folder afterwards: a listing on the case's black, with the DVD insert beside it ---------- */
+  .after { background: var(--ink); color: #fff; }
+  .after .cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 48px clamp(32px, 6vw, 96px); align-items: end; margin-top: 44px; }
+  .tree { font-family: var(--mono); font-size: .98rem; line-height: 1.5; }
+  .tree > dt { color: var(--amber); font-weight: 600; padding-bottom: 12px; }
+  .tree div { display: grid; grid-template-columns: 11.5em minmax(0, 1fr); gap: 4px 20px; padding: 11px 0; border-top: 1px solid #343842; }
+  .tree dd { color: #b9bfca; font-family: var(--body); }
   .sheet { display: grid; container-type: inline-size; color: #fff; font-family: var(--display); font-weight: 700; }
-  /* back | spine | front in millimetres, straight from the app's cover formats; both sheets share one scale */
-  .sheet.dvd { grid-template-columns: 129.5fr 14fr 129.5fr; aspect-ratio: 273 / 183; --band: #1b1b20; }
-  .sheet.blu { grid-template-columns: 128.5fr 12fr 128.5fr; aspect-ratio: 269 / 148; width: 98.5%; --band: #0b6ecc; }
+  /* back | spine | front in millimetres, straight from the app's DVD cover format */
+  .sheet { grid-template-columns: 129.5fr 14fr 129.5fr; aspect-ratio: 273 / 183; }
   .sheet > * { position: relative; overflow: hidden; display: grid; place-items: center; font-size: 5.4cqw; }
-  .sheet .back { background: #0e0e11; }
-  .sheet .mid { background: #060608; font-size: 2.6cqw; writing-mode: vertical-rl; }
-  .sheet .front { background: linear-gradient(160deg, #3f8f96, #14233f 78%); }
-  .sheet .front::before { content: attr(data-mark); position: absolute; inset: 0 0 auto; padding: 1.1cqw; background: var(--band); font-size: 2.4cqw; line-height: 1; text-align: center; border-bottom-right-radius: 2cqw; }
-  .insert p { font-size: .95rem; color: var(--soft); }
-  .insert b { color: var(--ink); }
+  .sheet .back { background: #2a2d35; }
+  .sheet .mid { background: #000; font-size: 2.6cqw; writing-mode: vertical-rl; }
+  .sheet .front { background: var(--amber); color: var(--ink); }
+  .sheet .front::before { content: "DVD VIDEO"; position: absolute; inset: 0 0 auto; padding: 1.1cqw; background: #000; color: #fff; font-size: 2.4cqw; line-height: 1; text-align: center; }
+  figcaption { margin-top: 12px; color: #b9bfca; font-size: .98rem; }
 
-  /* ---------- safety ---------- */
-  .safe { background: var(--ink); color: #fff; }
-  .safe .lede { color: #b9bfca; }
-  .safe ul { list-style: none; padding: 0; margin-top: 52px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px clamp(32px, 6vw, 88px); }
-  .safe h3 { color: var(--amber); }
-  .safe li p { margin-top: 6px; color: #d6dae2; max-width: 34em; }
-
-  /* ---------- keys ---------- */
-  .tablebox { margin-top: 40px; overflow-x: auto; }
-  table { width: 100%; min-width: 620px; border-collapse: collapse; }
-  th, td { text-align: left; vertical-align: top; padding: 16px 24px 16px 0; border-bottom: 1px solid var(--line); }
-  thead th { font-size: .95rem; color: var(--soft); font-weight: 600; border-bottom: 2px solid var(--ink); }
-  tbody th { font-size: 1.1rem; white-space: nowrap; }
-
-  /* ---------- first run ---------- */
-  .start { background: var(--amber); }
-  .start .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px clamp(32px, 6vw, 88px); align-items: start; }
-  .start h3 + p { margin-top: 6px; }
-  .start .notes { display: grid; gap: 28px; }
-  .start a:not(.btn) { color: var(--ink); font-weight: 600; }
-  .start pre { margin-top: 12px; padding: 14px 18px; background: var(--ink); color: #fff; border-radius: 6px; font: .92rem/1.6 var(--mono); overflow-x: auto; }
-
-  footer { padding-block: 40px 56px; font-size: .95rem; color: var(--soft); }
-  footer nav { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-bottom: 18px; }
+  /* ---------- the last things to know, back on the amber ---------- */
+  .foot { background: var(--amber); padding-block: clamp(48px, 6vw, 80px) 40px; }
+  .notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px clamp(24px, 4vw, 64px); }
+  .foot a { color: var(--ink); }
+  .foot h2 { font-size: 1.9rem; }
+  .foot h2 + p { margin-top: 8px; }
+  .links { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 48px; padding-top: 20px; border-top: 2px solid var(--ink); font-weight: 600; }
+  .credit { display: flex; align-items: center; gap: 18px; margin-top: 28px; font-size: .95rem; }
+  .credit img { flex: none; background: #0d253f; padding: 7px; border-radius: 4px; width: 74px; height: auto; }
 
   @media (max-width: 860px) {
     :root { --k: 1.5px; }
-    .pitch, .made .cols, .start .cols { grid-template-columns: minmax(0, 1fr); }
-    .steps, .safe ul { grid-template-columns: minmax(0, 1fr); }
+    .pitch, .after .cols, .notes { grid-template-columns: minmax(0, 1fr); }
     .edge .wrap { grid-template-columns: minmax(0, 1fr); align-content: center; min-height: 128px; }
     .edge .arrow { display: none; }
   }
-  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .spine { transition: none; } }
+  @media (max-width: 460px) { .tree div { grid-template-columns: minmax(0, 1fr); } }
+  @media (prefers-reduced-motion: reduce) { .spine { transition: none; } }
 </style>
 </head>
 <body>
@@ -173,18 +146,16 @@
   <div class="wrap">
     <nav class="top" aria-label="Ana menü">
       <a class="brand" href="./"><img src="app.ico" alt="" width="30" height="30">Arşivci</a>
-      <a href="#nasil">Nasıl çalışır</a>
-      <a href="#anahtarlar">API anahtarları</a>
-      <a href="https://github.com/MihrimatriX/archive-archiver">GitHub</a>
+      <a href="https://github.com/MihrimatriX/archive-archiver">Kaynak kodu</a>
       <a href="https://github.com/MihrimatriX/archive-archiver/blob/main/README.en.md" lang="en" hreflang="en">English</a>
     </nav>
     <div class="pitch">
       <h1>Karışık dosya adları girer, düzenli bir arşiv çıkar.</h1>
       <div>
-        <p>Arşivci, film ve dizi dosyalarını adından tanır, her birini kendi klasörüne taşır ve o klasöre filmin görselinden bir ikon yapar. Bilgi sayfasını ve kutuya girecek kapağı da hazırlar.</p>
+        <p>Arşivci film ve dizi dosyalarını adından tanır, her birini kendi klasörüne taşır, klasörün ikonunu ve kutunun kapağını hazırlar.</p>
         <div class="get">
           <a class="btn" href="https://github.com/MihrimatriX/archive-archiver/releases/latest">Windows için indir</a>
-          <small>Ücretsiz ve açık kaynak. Tek .exe, kurulum yok.</small>
+          <small>Windows 10 ve 11. Tek exe, kurulum yok.</small>
         </div>
       </div>
     </div>
@@ -200,123 +171,61 @@
 </header>
 
 <main>
-  <section id="nasil">
+  <section>
     <div class="wrap">
       <h2>Taşımadan önce hepsini görürsün</h2>
-      <p class="lede">Her dosya, oluşacak klasör ikonuyla listelenir. Uygula'ya basana kadar diskte hiçbir şey yer değiştirmez.</p>
-      <img class="shot" src="screenshot.png" width="1360" height="860" alt="Arşivci penceresi: eşleşen filmler klasör ikonlarıyla dizili, sağda seçili filmin afişi, puanları ve hedef klasörü. Emin olunmayan dosya Kontrol et, kütüphanede olan dosya Kopya olarak işaretli.">
-      <ol class="steps">
-        <li>
-          <h3>1. Tara <kbd>F5</kbd></h3>
-          <p>Klasörü seç ya da pencereye sürükle. Alt klasörlerdeki videolar da bulunur, küçük “sample” dosyaları atlanır.</p>
-        </li>
-        <li>
-          <h3>2. Eşleştir <kbd>F6</kbd></h3>
-          <p>Ad, yıl ve popülerliğe bakıp doğru filmi seçer. Emin değilse dosyayı <b>Kontrol et</b> diye işaretler; sağ panelde adını arayarak ya da TMDb veya IMDb bağlantısını yapıştırarak düzeltirsin.</p>
-        </li>
-        <li>
-          <h3>3. Uygula <kbd>Ctrl+Enter</kbd></h3>
-          <p>Onayından sonra dosyaları altyazılarıyla taşır, afişleri indirir, ikonları ve sayfaları oluşturur.</p>
-        </li>
-      </ol>
+      <p class="lede">Tara, eşleştir, bak. Emin olmadığı dosyayı sarıyla işaretler, kütüphanende zaten olanı söyler. Uygula'ya basana kadar diskte hiçbir şey yer değiştirmez.</p>
+      <img class="shot" src="screenshot.png" width="1360" height="860" loading="lazy" alt="Arşivci penceresi: eşleşen filmler klasör ikonlarıyla dizili, sağda seçili filmin afişi, puanları ve hedef klasörü. Emin olunmayan dosya Kontrol et, kütüphanede olan dosya Kopya olarak işaretli.">
     </div>
   </section>
 
-  <section class="made">
+  <section class="after">
     <div class="wrap">
-      <h2>Her klasöre neler konur</h2>
-      <p class="lede">Dosya adlarına dokunulmaz. Video ve altyazı olduğu gibi durur, yanına bunlar eklenir.</p>
+      <h2>Sonunda klasör böyle durur</h2>
       <div class="cols">
-        <dl class="files">
-          <div><dt>folder.ico</dt><dd>Gezgin'de görünen klasör ikonu. Ön yüzünde filmin görseli ve logosu, dizilerde sezon numarası var.</dd></div>
-          <div><dt>Bilgi.html</dt><dd>Konu, oyuncular, IMDb, Rotten Tomatoes ve Metacritic puanları, her videonun çözünürlüğü, ses ve altyazı dilleri. İnternetsiz açılır.</dd></div>
-          <div><dt>kapak-dvd.jpg, kapak-bluray.jpg</dt><dd>Gerçek boyutta yazdırıp kutunun şeffaf kılıfına koyacağın kapaklar, 300 dpi.</dd></div>
-          <div><dt>Film.tr.srt</dt><dd>İstersen, altyazısı olmayan videolar için OpenSubtitles'tan indirilir.</dd></div>
-          <div><dt>Kütüphane.html</dt><dd>Arşivin kökünde tek sayfa: bütün film ve diziler afişleriyle, arama, filtre, sıralama ve “izlendi” işaretiyle.</dd></div>
+        <dl class="tree">
+          <dt>Deadpool (2016)\</dt>
+          <div><dt>video, altyazı</dt><dd>Adlarına dokunulmaz.</dd></div>
+          <div><dt>folder.ico</dt><dd>Gezgin'de filmin görseliyle duran klasör.</dd></div>
+          <div><dt>Bilgi.html</dt><dd>Konu, oyuncular, puanlar, ses ve altyazı dilleri. İnternetsiz açılır.</dd></div>
+          <div><dt>kapak-dvd.jpg</dt><dd>Kutunun kılıfına yazdırılacak kapak. Blu-ray için olanı da yanında.</dd></div>
         </dl>
-        <div>
-          <figure class="insert">
-            <div class="sheet dvd" aria-hidden="true"><span class="back">Arka</span><span class="mid">Sırt</span><span class="front" data-mark="DVD VIDEO">Ön</span></div>
-            <figcaption><p><b>DVD kapağı</b>, 273 × 183 mm</p></figcaption>
-          </figure>
-          <figure class="insert">
-            <div class="sheet blu" aria-hidden="true"><span class="back">Arka</span><span class="mid">Sırt</span><span class="front" data-mark="BLU-RAY DISC">Ön</span></div>
-            <figcaption><p><b>Blu-ray kapağı</b>, 269 × 148 mm. Arka yüzde konu, sahneler, künye ve teknik bilgiler bulunur.</p></figcaption>
-          </figure>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="safe">
-    <div class="wrap">
-      <h2>Dosyaların kaybolmaz</h2>
-      <p class="lede">Büyük bir arşivi bir programa emanet etmek kolay değil. Arşivci bu yüzden şöyle davranır:</p>
-      <ul>
-        <li><h3>Üzerine yazmaz</h3><p>Hedefte aynı adlı dosya varsa taşımaz, hangisi olduğunu söyler.</p></li>
-        <li><h3>Önce kopyalar, sonra siler</h3><p>Başka sürücüye taşırken kopyayı kaynakla karşılaştırır, istersen SHA-256 ile. Tutmazsa kaynak yerinde kalır.</p></li>
-        <li><h3>Yarıda durur</h3><p>Durdur'a basınca yarım kopya silinir. Taşınanlar yeni yerinde, kalanlar eski yerindedir.</p></li>
-        <li><h3>Geri alır</h3><p>Son Uygula'yı menüden geri çevirirsin: dosyalar eski yerine döner, boşalan klasörler silinir.</p></li>
-        <li><h3>Kopyayı yakalar</h3><p>Aynı film kütüphanede zaten varsa iki dosyanın çözünürlük, ses ve boyutunu yan yana gösterir.</p></li>
-        <li><h3>Anahtarlarını şifreler</h3><p>API anahtarların bilgisayarında, yalnızca senin Windows hesabının açabileceği biçimde saklanır.</p></li>
-      </ul>
-    </div>
-  </section>
-
-  <section id="anahtarlar">
-    <div class="wrap">
-      <h2>Ücretsiz bir anahtar gerekir</h2>
-      <p class="lede">Film bilgileri bu servislerden gelir. Başlamak için TMDb ya da OMDb yeter, Ayarlar'daki <b>Test et</b> anahtarın çalışıp çalışmadığını hemen gösterir.</p>
-      <div class="tablebox" tabindex="0" role="region" aria-label="API anahtarları tablosu">
-        <table>
-          <thead><tr><th scope="col">Servis</th><th scope="col">Ne getirir</th><th scope="col">Gerekli mi</th></tr></thead>
-          <tbody>
-            <tr><th scope="row"><a href="https://www.themoviedb.org/settings/api">TMDb</a></th><td>Arama, Türkçe ad ve konu, afiş, logo, oyuncular</td><td>Önerilir. TMDb ya da OMDb'den biri şart</td></tr>
-            <tr><th scope="row"><a href="https://www.omdbapi.com/apikey.aspx">OMDb</a></th><td>IMDb, Rotten Tomatoes ve Metacritic puanları, ödüller</td><td>İsteğe bağlı. E-postadaki etkinleştirme bağlantısına tıkla</td></tr>
-            <tr><th scope="row"><a href="https://fanart.tv/get-an-api-key/">Fanart.tv</a></th><td>HD logo, yüksek çözünürlüklü afiş, sezon afişleri, disk görseli</td><td>İsteğe bağlı</td></tr>
-            <tr><th scope="row"><a href="https://www.opensubtitles.com/consumers">OpenSubtitles</a></th><td>Eksik altyazılar</td><td>İsteğe bağlı</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="start">
-    <div class="wrap cols">
-      <div>
-        <h2>İndir, aç, klasörünü sürükle</h2>
-        <div class="get">
-          <a class="btn" href="https://github.com/MihrimatriX/archive-archiver/releases/latest">Windows için indir</a>
-          <small>Windows 10 ve 11, 64 bit</small>
-        </div>
-      </div>
-      <div class="notes">
-        <div>
-          <h3>Windows uyarı verirse</h3>
-          <p>Exe imzalı değil, bu yüzden “Windows bilgisayarınızı korudu” penceresi çıkabilir. <b>Ek bilgi</b>, ardından <b>Yine de çalıştır</b>. Kaynak kodunun tamamı <a href="https://github.com/MihrimatriX/archive-archiver">GitHub'da</a>, exe de orada derlenir.</p>
-        </div>
-        <div>
-          <h3>Önce denemek istersen</h3>
-          <p>Deneme modu geçici bir klasörde sahte dosyalarla açılır, gerçek dosyalarına dokunmaz. İndirdiğin exe'nin klasöründe PowerShell aç:</p>
-          <pre>.\Arsivci-*-win-x64.exe --deneme</pre>
-        </div>
+        <figure>
+          <div class="sheet" aria-hidden="true"><span class="back">Arka</span><span class="mid">Sırt</span><span class="front">Ön</span></div>
+          <figcaption>DVD kapağı, gerçek ölçüsü 273 × 183 mm, 300 dpi</figcaption>
+        </figure>
       </div>
     </div>
   </section>
 </main>
 
-<footer>
+<footer class="foot">
   <div class="wrap">
-    <nav aria-label="Alt menü">
-      <a href="https://github.com/MihrimatriX/archive-archiver/releases">Sürümler</a>
+    <div class="notes">
+      <div>
+        <h2>Dosyaların güvende</h2>
+        <p>Hiçbir dosyanın üzerine yazmaz. Başka sürücüye önce kopyalar, karşılaştırır, sonra siler. Son işlemi menüden geri alırsın.</p>
+      </div>
+      <div>
+        <h2>Bir anahtar gerekir</h2>
+        <p>Film bilgileri için ücretsiz bir <a href="https://www.themoviedb.org/settings/api">TMDb</a> ya da <a href="https://www.omdbapi.com/apikey.aspx">OMDb</a> anahtarı alıp Ayarlar'a yapıştır. Anahtar bilgisayarında şifreli durur.</p>
+      </div>
+      <div>
+        <h2>Windows uyarırsa</h2>
+        <p>Exe imzasız: “Ek bilgi”, sonra “Yine de çalıştır”. Önce sahte dosyalarla denemek için exe'yi <code>--deneme</code> ile aç.</p>
+      </div>
+    </div>
+    <nav class="links" aria-label="Bağlantılar">
+      <a href="https://github.com/MihrimatriX/archive-archiver/releases/latest">Windows için indir</a>
       <a href="https://github.com/MihrimatriX/archive-archiver#readme">Belgeler</a>
       <a href="https://github.com/MihrimatriX/archive-archiver/issues">Sorun bildir</a>
       <a href="https://github.com/MihrimatriX/archive-archiver/blob/main/LICENSE">MIT lisansı</a>
       <a href="https://github.com/MihrimatriX/archive-archiver/blob/main/THIRD-PARTY-NOTICES.md">Üçüncü taraf lisansları</a>
     </nav>
-    <p><img src="tmdb.svg" alt="TMDB" width="64" height="46" loading="lazy"></p>
-    <p lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
-    <p>Video bilgileri MediaInfo ile okunur.</p>
+    <div class="credit">
+      <img src="tmdb.svg" alt="TMDB" width="64" height="46">
+      <p><span lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</span> Video bilgileri MediaInfo ile okunur.</p>
+    </div>
   </div>
 </footer>
 
