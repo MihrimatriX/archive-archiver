@@ -12,6 +12,8 @@
     <!-- Releases are built with -p:Version=x.y.z; 0.0.0 marks any other build, which doesn't look for updates. -->
     <Version>0.0.0-dev</Version>
     <Product>Arşivci</Product>
+    <!-- What Task Manager and the exe's Properties show as its name; without it that is the assembly name. -->
+    <AssemblyTitle>Arşivci</AssemblyTitle>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- A package (direct or transitive) with a known high or critical vulnerability stops the build, and so the release. -->
