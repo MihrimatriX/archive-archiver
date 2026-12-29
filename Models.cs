@@ -45,6 +45,8 @@ public class Meta
     public List<string> Logos { get; set; } = [];
     public List<string> Discs { get; set; } = [];
     public Dictionary<int, List<string>> SeasonPosters { get; set; } = [];
+    /// How many episodes each season has (0: specials). TMDb only.
+    public Dictionary<int, int> SeasonEpisodes { get; set; } = [];
     // TMDb collection the film belongs to ("Yüzüklerin Efendisi Serisi"); used when collection folders are on.
     public int? CollectionId { get; set; }
     public string? CollectionName { get; set; }
@@ -54,6 +56,49 @@ public class Meta
     public string Display => Year is null ? Title : $"{Title} ({Year})";
     public string RatingsText => string.Join("  ·  ", Ratings);
     public string GenresText => string.Join(", ", Genres) + (Runtime is > 0 ? $"  ·  {Runtime} dk" : "");
+
+    /// Where an episode belongs whose file doesn't name the season, counted through the seasons: "97. Bölüm" of a show with 55
+    /// episodes in its first is in the second. One just past the end is so new that TMDb doesn't have it yet: the last season.
+    /// "203" of a show that has far fewer is season 2, episode 3. Null when nobody knows how many there are.
+    public (int Season, int Episode)? Locate(int said)
+    {
+        var seasons = SeasonEpisodes.Where(s => s is { Key: > 0, Value: > 0 }).OrderBy(s => s.Key).ToList();
+        if (seasons.Count == 0) return null;
+        var left = said;
+        foreach (var (season, count) in seasons)
+        {
+            if (left <= count) return (season, left);
+            left -= count;
+        }
+        if (left > 5 && said is > 100 and < 1000 && said % 100 > 0 && said % 100 <= SeasonEpisodes.GetValueOrDefault(said / 100)) return (said / 100, said % 100);
+        return (seasons[^1].Key, left + seasons[^1].Value);
+    }
+
+    /// The episode's number within its season, for a file that counts on through the seasons ("Season 02\97. Bölüm.mp4").
+    public int InSeason(int season, int said) =>
+        !SeasonEpisodes.TryGetValue(season, out var count) || said <= count ? said
+        : Locate(said) is var (s, e) && s == season ? e
+        : said / 100 == season && said % 100 > 0 && said % 100 <= count ? said % 100   // "Lost 103.mkv"
+        : said;
+
+    /// The images a folder icon is drawn from, best first, in the order Decorate looks for them.
+    public List<string> Art(int? season) =>
+        season is int n && SeasonPosters.GetValueOrDefault(n) is { Count: > 0 } posters ? posters : season is null && Backdrops.Count > 0 ? Backdrops : Posters;
+
+    /// The images picked with the detail pane's arrows, by season (-1: the title's own folder).
+    public Dictionary<int, string> Picked { get; } = [];
+
+    /// The same title fetched again: what was picked for its icons stays picked.
+    public void KeepPicked(Meta old)
+    {
+        foreach (var (season, url) in old.Picked)
+        {
+            var art = Art(season < 0 ? null : season);
+            art.Remove(url);
+            art.Insert(0, url);
+            Picked[season] = url;
+        }
+    }
 }
 
 public class MediaItem : INotifyPropertyChanged
@@ -70,13 +115,15 @@ public class MediaItem : INotifyPropertyChanged
     public string FileName => Path.GetFileName(SourcePath);
     public string SizeText => Organizer.FormatSize(Size);
     public MediaKind Kind => Parsed.IsEpisode ? MediaKind.Series : MediaKind.Movie;
-    public string KindText => !Parsed.IsEpisode ? "Film" : $"Dizi · S{Parsed.Season:00}" + (Parsed.Episode is int e ? $"E{e:00}" : "") + (Parsed.LastEpisode is int l ? $"-E{l:00}" : "");
+    public string KindText => !Parsed.IsEpisode ? "Film" : $"Dizi · S{Parsed.Season:00}" + (Episode is int e ? $"E{e:00}" : "") + (Parsed.LastEpisode is int l ? $"-E{l - Parsed.Episode + Episode:00}" : "");
+    /// Its number within the season: 14 for "97. Bölüm" in the third. Parsed keeps the file's own.
+    public int? Episode => Parsed is { Season: int season, Episode: int said } ? Meta?.InSeason(season, said) ?? said : null;
     // Episodes of the same show share one match. The year tells namesakes apart (Battlestar Galactica 1978 and 2003).
     public string GroupKey => Kind == MediaKind.Movie ? "movie:" + SourcePath
         : Known is { } k ? $"tv#{k.TmdbId}/{k.ImdbId}" : $"tv:{Parsed.Title.ToLowerInvariant()}|{Parsed.Year}";
 
     public List<Candidate> Candidates { get; set => Set(ref field, value); } = [];
-    public Meta? Meta { get; set { Set(ref field, value); OnPropertyChanged(nameof(MatchText)); OnPropertyChanged(nameof(Title)); OnPropertyChanged(nameof(PosterThumb)); OnPropertyChanged(nameof(PosterLarge)); } }
+    public Meta? Meta { get; set { Set(ref field, value); OnPropertyChanged(nameof(MatchText)); OnPropertyChanged(nameof(KindText)); OnPropertyChanged(nameof(Title)); OnPropertyChanged(nameof(PosterThumb)); OnPropertyChanged(nameof(PosterLarge)); } }
     public string? PosterLarge => Meta?.Posters.FirstOrDefault();
     /// Meta's image lists were reordered in place; the poster bindings don't notice that on their own.
     public void PostersChanged()

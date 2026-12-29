@@ -34,6 +34,7 @@ public class SubtitleService(string apiKey, IReadOnlyList<string> languages)
 
     /// The subtitle file it wrote next to the video ("Film.2016.1080p.tr.srt"), or null when OpenSubtitles had none
     /// worth taking. present: languages the video already has (embedded or as a file); nothing better is fetched then.
+    /// A file with two episodes ("S01E01-E02") only gets one made for that very file: any other ends halfway.
     public async Task<string?> Fetch(string video, Meta m, ParsedName parsed, IReadOnlyCollection<string> present, CancellationToken ct = default)
     {
         if (languages.Count == 0 || present.Contains(languages[0])) return null;   // the first choice is already there
@@ -46,19 +47,21 @@ public class SubtitleService(string apiKey, IReadOnlyList<string> languages)
             else if (ImdbNumber(m.ImdbId) is { } pi) q["parent_imdb_id"] = pi;
             else return null;
             q["season_number"] = parsed.Season!.Value.ToString(CultureInfo.InvariantCulture);
-            q["episode_number"] = parsed.Episode.Value.ToString(CultureInfo.InvariantCulture);
+            q["episode_number"] = m.InSeason(parsed.Season.Value, parsed.Episode.Value).ToString(CultureInfo.InvariantCulture);
         }
         else if (ImdbNumber(m.ImdbId) is { } imdb) q["imdb_id"] = imdb;
         else if (m.TmdbId is int tmdb) q["tmdb_id"] = tmdb.ToString(CultureInfo.InvariantCulture);
         else return null;
+        var two = parsed.LastEpisode is not null;
         if (MovieHash(video) is { } hash) q["moviehash"] = hash;
+        else if (two) return null;
 
         // The API wants its parameters sorted and lower-case; otherwise it answers with a redirect to that form.
         var url = "subtitles?" + string.Join("&", q.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value.ToLowerInvariant()).Replace("%2C", ",")}"));
         using var res = await Send(() => new HttpRequestMessage(HttpMethod.Get, url), ct);
         if (!res.IsSuccessStatusCode) return null;
         using var doc = await JsonDocument.ParseAsync(await res.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-        if (Pick(doc.RootElement, languages) is not var (fileId, lang) || present.Contains(lang)) return null;
+        if (Pick(doc.RootElement, languages, exact: two) is not var (fileId, lang) || present.Contains(lang)) return null;
 
         using var link = await Send(() => new HttpRequestMessage(HttpMethod.Post, "download") { Content = JsonContent.Create(new { file_id = fileId }) }, ct);
         if (!link.IsSuccessStatusCode) return null;
@@ -79,13 +82,14 @@ public class SubtitleService(string apiKey, IReadOnlyList<string> languages)
 
     /// The best file in a /subtitles answer: wanted language order first, then an exact match for this release
     /// (hash), a trusted uploader, not for the hearing impaired, most downloaded. Machine translations never.
-    internal static (long FileId, string Language)? Pick(JsonElement root, IReadOnlyList<string> languages)
+    /// exact: nothing but a match for this release will do.
+    internal static (long FileId, string Language)? Pick(JsonElement root, IReadOnlyList<string> languages, bool exact = false)
     {
         if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) return null;
         static bool Flag(JsonElement a, string name) => a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
         var best = data.EnumerateArray()
             .Select(d => d.TryGetProperty("attributes", out var a) ? a : default)
-            .Where(a => a.ValueKind == JsonValueKind.Object && !Flag(a, "ai_translated") && !Flag(a, "machine_translated"))
+            .Where(a => a.ValueKind == JsonValueKind.Object && !Flag(a, "ai_translated") && !Flag(a, "machine_translated") && (!exact || Flag(a, "moviehash_match")))
             .Select(a => (
                 A: a,
                 Lang: a.TryGetProperty("language", out var lg) ? (lg.GetString() ?? "").ToLowerInvariant() : "",

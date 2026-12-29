@@ -164,6 +164,7 @@ public partial class MainWindow : FluentWindow
                 + (copies > 0 ? $" {copies} dosyanın kopyası var." : "")
                 + " Hazır olunca Uygula." + Warnings(svc));
         }, cancellable: true);
+        if (List.SelectedItem is MediaItem shown) ShowKind(shown);   // its season may have been worked out just now
     }
 
     /// Looks a film or a whole show up and takes the best hit; what went wrong ends up in the files' status.
@@ -214,9 +215,16 @@ public partial class MainWindow : FluentWindow
         {
             it.Candidates = candidates;
             it.Meta = meta;
+            // no season in the name: worked out from how many episodes each has. Still a guess, so it stays yellow
+            if (it.Parsed is { SeasonGuessed: true, Episode: int said }) it.Parsed = it.Parsed with { Season = meta.Locate(said)?.Season ?? 1 };
             Place(it, lib, collections, sure(it));
         }
-        // Tiles swap the poster for the folder icon Apply will create: one per movie, one per season folder.
+        await DrawIcons(group, meta);
+    }
+
+    /// Tiles swap the poster for the folder icon Apply will create: one per movie, one per season folder.
+    private static async Task DrawIcons(IEnumerable<MediaItem> group, Meta meta)
+    {
         foreach (var folder in group.GroupBy(i => i.Kind == MediaKind.Series ? i.Parsed.Season : null))
         {
             var icon = await Organizer.PreviewIcon(meta, folder.Key);
@@ -240,6 +248,44 @@ public partial class MainWindow : FluentWindow
             if (it.Status is Matched or Unsure or Organized) Place(it, lib, settings.GroupCollections, it.Sure);
             else it.TargetPath = Organizer.Target(it, lib, settings.GroupCollections);   // an error keeps its message
         await FindCopies();
+    }
+
+    /// The language changed after matching: the same titles again, in the new one. A title that can't be had keeps its old texts.
+    private async Task Translate(CancellationToken ct)
+    {
+        var svc = new MetadataService(settings);
+        var titles = items.Where(i => i.Meta is not null && i.Status != Moved).GroupBy(i => i.Meta!).ToList();
+        int done = 0, translated = 0;
+        Step(0, titles.Count);
+        try
+        {
+            await Parallel.ForEachAsync(titles, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct }, async (g, token) =>
+            {
+                var old = g.Key;
+                try
+                {
+                    if (await svc.Details(new Candidate(old.Kind, old.Title, old.OriginalTitle, old.Year, old.TmdbId, old.ImdbId, 0, null, "")) is { } meta)
+                    {
+                        meta.KeepPicked(old);
+                        var files = g.ToList();
+                        foreach (var it in files) it.Meta = meta;
+                        await DrawIcons(files, meta);
+                        Interlocked.Increment(ref translated);
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+                {
+                    Log($"⚠ {old.Display}: yeni dildeki bilgileri alınamadı ({ex.Message}).");
+                }
+                var n = Interlocked.Increment(ref done);
+                _ = Dispatcher.InvokeAsync(() => Step(n, titles.Count));
+            });
+        }
+        catch (OperationCanceledException) { }
+        await Retarget();   // a collection's folder is named in the language
+        var left = titles.Count - translated;
+        Say($"Ayarlar kaydedildi. {translated} yapımın bilgileri yeni dilde alındı."
+            + (left > 0 ? $" ⚠ {left} yapım eski dilde kaldı." : "") + " Kütüphanedeki klasörler için: Kütüphane › İkonları ve sayfaları yenile." + Warnings(svc));
     }
 
     /// Already where it belongs: Uygula only redoes its folder's icon and pages.
@@ -284,7 +330,7 @@ public partial class MainWindow : FluentWindow
         copiesStale = false;
         // "S01E01-E02" stands under both of its episodes
         var batch = pending.Where(i => i.Include)
-            .SelectMany(i => i.Kind == MediaKind.Movie ? [(Item: i, Episode: -1)] : i.Parsed.Episodes.Select(e => (Item: i, Episode: e)))
+            .SelectMany(i => i.Kind == MediaKind.Movie ? [(Item: i, Episode: -1)] : i.Parsed.Episodes.Select(e => (Item: i, Episode: i.Meta!.InSeason(i.Parsed.Season!.Value, e))))
             .GroupBy(x => (Path.GetDirectoryName(x.Item.TargetPath)!.ToLowerInvariant(), x.Episode), x => x.Item)
             .Where(g => g.Count() > 1)
             .SelectMany(g => g.Select(i => (Item: i, Others: g.Where(o => o != i && !NameParser.OtherPart(o.FileName, i.FileName)).ToList())))
@@ -312,8 +358,15 @@ public partial class MainWindow : FluentWindow
     private async void Search_Click(object sender, RoutedEventArgs e)
     {
         if (List.SelectedItem is not MediaItem it || !HasKeys()) return;
+        var text = SearchBox.Text.Trim();
+        if (MetadataService.ReadLink(text) is { } link)
+        {
+            await TakeLink(it, link);
+            return;
+        }
+        if (text.Contains("://")) { Say("Bu bağlantı bir film ya da dizi sayfası değil. TMDb ya da IMDb'deki sayfasının adresini yapıştır."); return; }
         // "Avatar 2009" -> title + year. The list must hold what the file is: a film's no shows
-        var q = NameParser.ParseName(SearchBox.Text.Trim()) with { AsEpisode = null };
+        var q = NameParser.ParseName(text) with { AsEpisode = null };
         await Run("Aranıyor…", async _ =>
         {
             it.Candidates = (await new MetadataService(settings).Find(it.Kind, q)).Found;
@@ -334,13 +387,42 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        await Run("Bilgiler alınıyor…", async _ =>
-        {
-            await ApplyMatch(group, it.Candidates, await Details(new MetadataService(settings), pick), LibraryRoot(), settings.GroupCollections, _ => true);
-            await FindCopies();
-            Say($"{group.Count} dosya '{pick.Display}' ile eşleştirildi.");
-        });
+        await Run("Bilgiler alınıyor…", _ => Take(group, it.Candidates, pick, new MetadataService(settings)));
+        if (List.SelectedItem == it) ShowKind(it);
     }
+
+    private async Task Take(List<MediaItem> group, List<Candidate> candidates, Candidate pick, MetadataService svc)
+    {
+        await ApplyMatch(group, candidates, await Details(svc, pick), LibraryRoot(), settings.GroupCollections, _ => true);
+        await FindCopies();
+        Say($"{group.Count} dosya '{pick.Display}' ile eşleştirildi.");
+    }
+
+    /// A link names one title, so there is nothing to pick from: the file gets it at once, and a show's other episodes too.
+    private async Task TakeLink(MediaItem it, MetadataService.Link link)
+    {
+        if (it.Status == Moved) { Say(AlreadyMoved); return; }
+        var group = items.Where(i => i.GroupKey == it.GroupKey && i.Status != Moved).ToList();
+        await Run("Bağlantı açılıyor…", async _ =>
+        {
+            var svc = new MetadataService(settings);
+            if (await Open(svc, link, it.Kind) is { } pick) await Take(group, [pick], pick, svc);
+        });
+        if (List.SelectedItem == it) ShowKind(it);
+    }
+
+    /// The title a link leads to, when it is what the file is. Otherwise says what is in the way.
+    private async Task<Candidate?> Open(MetadataService svc, MetadataService.Link link, MediaKind kind)
+    {
+        if (link.TmdbId is not null && settings.TmdbKey == "") Say("TMDb bağlantısını açmak için Ayarlar'da TMDb anahtarı olmalı. IMDb bağlantısını yapıştırabilirsin.");
+        else if (await svc.Open(link) is not { } pick) Say("Sonuç yok: bu bağlantıdaki film ya da dizi bulunamadı.");
+        else if (pick.Kind == kind) return pick;
+        else if (kind == MediaKind.Movie) Say($"⚠ {pick.Display} bir dizi. Bağlantı kutudayken Dizi'yi seç, sezon ve bölümü yazıp Düzelt'e bas.");
+        else Say($"⚠ {pick.Display} bir film. Bağlantı kutudayken Film'i seçip Düzelt'e bas.");
+        return null;
+    }
+
+    private const string AlreadyMoved = "Bu dosya taşındı. Değiştirmek için önce Kütüphane › Son Uygula'yı geri al.";
 
     // ---------- film or series ----------
 
@@ -350,22 +432,26 @@ public partial class MainWindow : FluentWindow
         KindSeries.IsChecked = it.Kind == MediaKind.Series;
         KindFilm.IsChecked = it.Kind == MediaKind.Movie;
         SeasonBox.Text = (it.Parsed.Season ?? 1).ToString(CultureInfo.InvariantCulture);
-        EpisodeBox.Text = it.Parsed.Episode?.ToString(CultureInfo.InvariantCulture) ?? "";
+        EpisodeBox.Text = it.Episode?.ToString(CultureInfo.InvariantCulture) ?? "";
         KindHint.Text = it.Parsed.SeasonGuessed
-            ? "Dosya adında sezon yazmıyor, 1. sezon varsayıldı. Doğru sezonu yazıp Düzelt'e bas; dizinin sezonu yazmayan öteki bölümlerine de uygulanır."
+            ? (it.Parsed.Episode is not null && it.Meta?.SeasonEpisodes.Count > 0
+                  ? $"Dosya adında sezon yazmıyor; TMDb'deki bölüm sayılarına göre {it.Parsed.Season}. sezonun {it.Episode}. bölümü sayıldı." : "Dosya adında sezon yazmıyor, 1. sezon varsayıldı.")
+              + " Yanlışsa doğrusunu yazıp Düzelt'e bas; dizinin aynı sezona konan, sezonu yazmayan öteki bölümlerine de uygulanır."
+            : it.Parsed is { IsEpisode: true, TitleGuessed: true } ? "Dosyanın adı ya da klasörü, bunun bir dizi bölümü olduğunu düşündürdü. Değilse Film'i seçip Düzelt'e bas."
             : it.Parsed.TitleGuessed ? "Dosyanın adı filmi söylemiyor, o yüzden klasörün adıyla arandı. Yanlışsa doğru adı aşağıdan ara."
             : it.Parsed is { IsEpisode: true, Episode: null } ? "Dizi ve sezon klasörden alındı; dosya adında bölüm numarası yok. İstersen yazıp Düzelt'e bas."
             : "Bölüm film sanıldıysa ya da numarası yanlışsa burada düzelt; dosya yeniden eşleştirilir.";
     }
 
     /// The name was misread: the user says whether it is a film or an episode, and which one. A film that turns out to be
-    /// an episode is matched again, under the name in the search box; new numbers only move the file to another season.
+    /// an episode is matched again, under the name or the link in the search box; new numbers only move the file to another season.
     private async void Kind_Click(object sender, RoutedEventArgs e)
     {
         if (List.SelectedItem is not MediaItem it) return;
-        if (it.Status == Moved) { Say("Bu dosya taşındı. Değiştirmek için önce Kütüphane › Son Uygula'yı geri al."); return; }
+        if (it.Status == Moved) { Say(AlreadyMoved); return; }
         var old = it.Parsed;
-        var typed = NameParser.ParseName(SearchBox.Text.Trim());
+        var link = MetadataService.ReadLink(SearchBox.Text);
+        var typed = NameParser.ParseName(link is null ? SearchBox.Text.Trim() : "");
         var title = typed.Title.Length > 0 ? typed.Title : old.Title;
         ParsedName now;
         if (KindSeries.IsChecked == true)
@@ -375,21 +461,31 @@ public partial class MainWindow : FluentWindow
                 Say("Dizi için sezon ve bölüm numarasını yaz (ör. 1 ve 3).");
                 return;
             }
+            if (season == old.Season && episode == it.Episode) episode = old.Episode!.Value;   // nothing new: "97. Bölüm" stays 97
             now = old.IsEpisode ? old with { Season = season, Episode = episode, SeasonGuessed = false, LastEpisode = episode == old.Episode ? old.LastEpisode : null }
                 : new(title, typed.Year, season, episode);
         }
         else now = old.IsEpisode ? new(title, typed.Year, null, null) : old;
+        if (now == old && link is not null && HasKeys()) { await TakeLink(it, link); return; }
         if (now == old) { Say("Dosya zaten böyle okunmuş; değişen bir şey yok."); return; }
 
         var renumber = now.IsEpisode && old.IsEpisode && it.Meta is not null;
         if (!renumber && !HasKeys()) return;
-        // the season was only assumed: what the user says holds for the show's other files that don't name one either
+        // the season was only assumed: what the user says holds for the show's other files put there the same way
         var group = !old.SeasonGuessed || !now.IsEpisode ? [it]
-            : items.Where(i => i.GroupKey == it.GroupKey && i.Parsed.SeasonGuessed && i.Status != Moved).ToList();
+            : items.Where(i => i.GroupKey == it.GroupKey && i.Parsed.SeasonGuessed && i.Parsed.Season == old.Season && i.Status != Moved).ToList();
 
         await Run("Düzeltiliyor…", async _ =>
         {
-            foreach (var i in group) i.Parsed = i == it ? now : i.Parsed with { Season = now.Season, SeasonGuessed = false };
+            var svc = new MetadataService(settings);
+            Candidate? linked = null;
+            if (link is not null && !renumber)
+            {
+                linked = await Open(svc, link, now.IsEpisode ? MediaKind.Series : MediaKind.Movie);
+                if (linked is null) return;
+                now = now with { Title = linked.Title, Year = linked.Year };
+            }
+            foreach (var i in group) i.Parsed = i == it ? now : i.Parsed with { Season = now.Season, SeasonGuessed = false, Episode = now.Season == old.Season ? i.Parsed.Episode : i.Episode };
             var lib = LibraryRoot();
             var matched = renumber ? group.Where(i => i.Meta is not null).ToList() : [];
             if (matched.Count > 0)
@@ -409,15 +505,15 @@ public partial class MainWindow : FluentWindow
                     i.Icon = null;
                     i.TargetPath = "";
                     i.Note = i.LibraryCopy = null;
-                    i.Known = null;   // what its folder says is what the user just called wrong
+                    i.Known = linked;   // not what its folder says: the user just called that wrong
                 }
-                await MatchGroup(group, new MetadataService(settings), lib);
+                await MatchGroup(group, svc, lib);
             }
             await FindCopies();
             Say(it.Meta is null ? $"{it.FileName}: {it.Status}. Adı düzeltip Ara'ya bas."
                 : $"{group.Count} dosya düzeltildi: {it.KindText}  →  {it.MatchText}");
         });
-        if (List.SelectedItem == it) ShowKind(it);
+        if (List.SelectedItem == it && it.Parsed != old) ShowKind(it);
     }
 
     private static int? Number(string text, int min, int max) =>
@@ -454,7 +550,9 @@ public partial class MainWindow : FluentWindow
         var moving = todo.Where(i => !InPlace(i)).ToList();
         var unsure = moving.Count(i => i.Status == Unsure);
         var staying = todo.Count - moving.Count;
-        var crossDrive = moving.Where(i => !FileMover.SameVolume(i.SourcePath, i.TargetPath)).Sum(i => i.Size);
+        var toOther = moving.Where(i => !FileMover.SameVolume(i.SourcePath, i.TargetPath)).ToList();
+        var tooBig = toOther.Count(i => !FileMover.Holds(i.TargetPath, i.Size));
+        var crossDrive = toOther.Sum(i => i.Size);
         var free = crossDrive > 0 ? FileMover.FreeSpace(lib) : null;
         var tight = free < crossDrive;   // false when free is unknown
         var copies = todo.Count(i => i.HasNote);
@@ -466,6 +564,7 @@ public partial class MainWindow : FluentWindow
                       + (staying > 0 ? $"{staying} dosya zaten yerinde; yalnızca klasörlerinin ikonları ve sayfaları güncellenecek.\n\n" : "")
                       + (tight ? $"⚠ Yer yetmeyebilir: kopyalama için {Organizer.FormatSize(crossDrive)} gerekiyor, hedefte {Organizer.FormatSize(free!.Value)} boş. Sığmayan dosyalar hata verir ve kaynakta kalır.\n\n" : "")
                       + (crossDrive > 0 ? $"{Organizer.FormatSize(crossDrive)} başka bir sürücüye kopyalanacak; kaynak, kopya {(settings.VerifyHash ? "SHA-256 ile " : "")}doğrulandıktan sonra silinir. İstersen yarıda durdurabilirsin.\n\n" : "")
+                      + (tooBig > 0 ? $"⚠ {tooBig} dosya taşınamayacak: hedef sürücü FAT32 ve 4 GB'tan büyük dosya almıyor. Bunlar hata verir ve kaynakta kalır. Sürücü exFAT ya da NTFS olmalı.\n\n" : "")
                       + (unsure > 0 ? $"⚠ {unsure} dosya hâlâ sarı (Kontrol et): eşleşmesi yanlış olabilir, o zaman yanlış klasöre gider. Vazgeç deyip önce bakabilirsin.\n\n" : "")
                       + (copies > 0 ? $"⚠ {copies} dosyanın kütüphanede ya da bu taramada kopyası var.\n\n" : "")
                       + "Afişler indirilecek; klasör ikonları, Bilgi.html sayfaları ve DVD/Blu-ray kapakları oluşturulacak"
@@ -834,21 +933,19 @@ public partial class MainWindow : FluentWindow
     private void NextArt_Click(object sender, RoutedEventArgs e) => CycleArt(back: false);
 
     /// Image lists are ordered best-first and both the preview and Apply take the first one that downloads,
-    /// so rotating the list in place is the whole "choice": nothing else has to remember it.
+    /// so rotating the list in place is the whole "choice". Picked is only for when the title is fetched again (Translate).
     private async void CycleArt(bool back)
     {
         if (List.SelectedItem is not MediaItem { Meta: { } m } it) return;
         int? season = it.Kind == MediaKind.Series ? it.Parsed.Season : null;
-        // Same order Decorate uses: season poster, else the film's backdrop, else the poster.
-        var list = season is int n && m.SeasonPosters.GetValueOrDefault(n) is { Count: > 0 } sp ? sp
-                 : season is null && m.Backdrops.Count > 0 ? m.Backdrops
-                 : m.Posters;
+        var list = m.Art(season);
         if (list.Count < 2) { Say("Bunun için başka resim yok."); return; }
 
         await Run("Resim değiştiriliyor…", async _ =>
         {
             if (back) { list.Insert(0, list[^1]); list.RemoveAt(list.Count - 1); }
             else { list.Add(list[0]); list.RemoveAt(0); }
+            m.Picked[season ?? -1] = list[0];
             var icon = await Organizer.PreviewIcon(m, season);
             foreach (var i in items.Where(i => i.Meta == m && (i.Kind == MediaKind.Series ? i.Parsed.Season : null) == season))
             {
@@ -936,7 +1033,9 @@ public partial class MainWindow : FluentWindow
         settings.OmdbKey = OmdbBox.Password.Trim();
         settings.FanartKey = FanartBox.Password.Trim();
         settings.OpenSubtitlesKey = OpenSubtitlesBox.Password.Trim();
-        settings.Language = LanguageBox.SelectedValue as string ?? "tr-TR";
+        var language = LanguageBox.SelectedValue as string ?? "tr-TR";
+        var translate = settings.Language != language && settings.TmdbKey != "" && items.Any(i => i.Meta is not null && i.Status != Moved);   // OMDb has English only
+        settings.Language = language;
         settings.DownloadSubtitles = SubtitlesSwitch.IsChecked == true;
         settings.SubtitleLanguages = string.Join(", ", langs.DefaultIfEmpty("tr"));
         settings.GroupCollections = CollectionsSwitch.IsChecked == true;
@@ -946,9 +1045,10 @@ public partial class MainWindow : FluentWindow
         var saved = TrySave();
         SettingsOverlay.Visibility = Visibility.Collapsed;
         // collection folders change the targets of matches made before
-        if (regroup && items.Any(i => i.Meta is not null && i.Status != Moved))
+        if (translate) await Run("Bilgiler yeni dilde alınıyor…", Translate, cancellable: true);
+        else if (regroup && items.Any(i => i.Meta is not null && i.Status != Moved))
             await Run("Hedef klasörler yeniden hesaplanıyor…", _ => Retarget());
-        if (saved) Say("Ayarlar kaydedildi.");
+        if (saved && !translate) Say("Ayarlar kaydedildi.");
     }
 
     /// The new settings hold for this session either way; when the disk refuses them the user should know.

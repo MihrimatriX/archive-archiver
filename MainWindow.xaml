@@ -594,11 +594,11 @@
                                 </WrapPanel>
 
                                 <TextBlock Text="Eşleşme yanlış mı?" FontWeight="SemiBold" Margin="0,12,0,0" />
-                                <TextBlock Text="Adı (istersen yılıyla) yazıp ara, sonra listeden doğrusunu seç. Dizide bütün bölümlere uygulanır. Sarı bir eşleşme doğruysa listeden onu seç, işareti kalkar."
+                                <TextBlock Text="Adı (istersen yılıyla) yazıp ara, sonra listeden doğrusunu seç; ya da TMDb veya IMDb sayfasının bağlantısını yapıştırıp Ara'ya bas. Dizide bütün bölümlere uygulanır. Sarı bir eşleşme doğruysa listeden onu seç, işareti kalkar."
                                            Margin="0,2,0,8" Style="{StaticResource Hint}" />
                                 <DockPanel>
                                     <ui:Button DockPanel.Dock="Right" Margin="6,0,0,0" Content="Ara" Icon="{ui:SymbolIcon Search24}" Click="Search_Click" />
-                                    <ui:TextBox x:Name="SearchBox" AutomationProperties.Name="Doğru adı ara" PlaceholderText="Örn. Avatar 2009" KeyDown="SearchBox_KeyDown" />
+                                    <ui:TextBox x:Name="SearchBox" AutomationProperties.Name="Doğru adı ara" PlaceholderText="Avatar 2009 ya da bağlantı" KeyDown="SearchBox_KeyDown" />
                                 </DockPanel>
                                 <ListBox x:Name="CandidatesList" Margin="0,8,0,0" ItemsSource="{Binding Candidates}"
                                          SelectionChanged="Candidate_Selected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">

@@ -4,12 +4,13 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace ArchiveArchiver;
 
 /// TMDb finds the title and hands out IMDb/TVDB ids; OMDb and Fanart.tv are queried by those ids,
 /// never by name, so every API describes the same movie.
-public class MetadataService(Settings s)
+public partial class MetadataService(Settings s)
 {
     /// Problems with the optional providers (OMDb, Fanart.tv): reported once, never fail a match.
     public System.Collections.Concurrent.ConcurrentDictionary<string, string> Warnings { get; } = new();
@@ -68,7 +69,14 @@ public class MetadataService(Settings s)
         var r = await Tmdb(tv ? "search/tv" : "search/movie", q);
         if (r is not { } root || !root.TryGetProperty("results", out var results)) return [];
 
-        return results.EnumerateArray().Select(x => new Candidate(
+        return results.EnumerateArray().Select(x => Hit(kind, x)).ToList();
+    }
+
+    /// A film or show in a TMDb answer; the search and the title's own page have these fields in common.
+    private static Candidate Hit(MediaKind kind, JsonElement x)
+    {
+        var tv = kind == MediaKind.Series;
+        return new(
             kind,
             Str(x, tv ? "name" : "title"),
             Str(x, tv ? "original_name" : "original_title"),
@@ -78,7 +86,7 @@ public class MetadataService(Settings s)
             x.TryGetProperty("popularity", out var p) ? p.GetDouble() : 0,
             Str(x, "poster_path") is { Length: > 0 } pp ? Img + "w185" + pp : null,
             Str(x, "overview"),
-            x.TryGetProperty("vote_count", out var vc) && vc.TryGetInt32(out var votes) ? votes : 0)).ToList();
+            x.TryGetProperty("vote_count", out var vc) && vc.TryGetInt32(out var votes) ? votes : 0);
     }
 
     private async Task<List<Candidate>> SearchOmdb(MediaKind kind, string title, int? year)
@@ -90,6 +98,53 @@ public class MetadataService(Settings s)
         return results.EnumerateArray().Select(x => new Candidate(
             kind, Str(x, "Title"), Str(x, "Title"), YearOf(Str(x, "Year")), null, Str(x, "imdbID"),
             0, Web(Str(x, "Poster")), "")).ToList();
+    }
+
+    // ---------- a pasted link ----------
+
+    /// The title a link names: by TMDb's id, which counts films and shows apart, or by IMDb's.
+    public record Link(MediaKind Kind, int? TmdbId, string? ImdbId);
+
+    // "https://www.themoviedb.org/tv/1396-breaking-bad/season/2"
+    [GeneratedRegex(@"themoviedb\.org/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?<kind>movie|tv)/(?<id>\d{1,9})(?!\d)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TmdbLinkRx();
+
+    // "https://m.imdb.com/title/tt0903747/?ref_=...", "https://www.imdb.com/tr/title/tt0903747/" or only "tt0903747"
+    [GeneratedRegex(@"(?:imdb\.com/(?:[a-z-]{2,5}/)?title/|^)(?<id>tt\d{7,10})(?:$|[/?#])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ImdbLinkRx();
+
+    /// Null for anything that isn't the address of a film or a show. Only the id is taken from it.
+    public static Link? ReadLink(string text)
+    {
+        text = text.Trim();
+        if (TmdbLinkRx().Match(text) is { Success: true } t)
+            return new(t.Groups["kind"].Value.Equals("tv", StringComparison.OrdinalIgnoreCase) ? MediaKind.Series : MediaKind.Movie, int.Parse(t.Groups["id"].Value), null);
+        return ImdbLinkRx().Match(text) is { Success: true } i ? new(MediaKind.Movie, null, i.Groups["id"].Value.ToLowerInvariant()) : null;   // IMDb's doesn't say which
+    }
+
+    /// What a link leads to, as a pick that needs no search; an episode's leads to its show. Null when nobody has it.
+    public async Task<Candidate?> Open(Link link)
+    {
+        if (s.TmdbKey != "")
+        {
+            var (kind, id) = (link.Kind, link.TmdbId);
+            if (link.ImdbId is not null && await Tmdb("find/" + link.ImdbId, "&external_source=imdb_id") is { } found)
+            {
+                int? First(string list, string field) =>
+                    found.TryGetProperty(list, out var hits) && hits.ValueKind == JsonValueKind.Array && hits.GetArrayLength() > 0
+                    && hits[0].TryGetProperty(field, out var v) && v.TryGetInt32(out var n) ? n : null;
+                id = First("movie_results", "id");
+                if (id is null) (kind, id) = (MediaKind.Series, First("tv_results", "id") ?? First("tv_episode_results", "show_id"));
+            }
+            if (id is int known && await Tmdb((kind == MediaKind.Series ? "tv/" : "movie/") + known, "") is { } x) return Hit(kind, x);
+        }
+        if (link.ImdbId is null || s.OmdbKey == "") return null;
+        var o = await Omdb("&i=" + link.ImdbId);
+        if (o is { } part && Str(part, "Type") == "episode") o = NA(Str(part, "seriesID")) is { } show ? await Omdb("&i=" + Uri.EscapeDataString(show)) : null;
+        return o is { } r && Str(r, "Type") is "movie" or "series"
+            ? new(Str(r, "Type") == "series" ? MediaKind.Series : MediaKind.Movie, Str(r, "Title"), Str(r, "Title"), YearOf(Str(r, "Year")), null, Str(r, "imdbID"),
+                  0, Web(Str(r, "Poster")), NA(Str(r, "Plot")) ?? "")
+            : null;
     }
 
     // ---------- details ----------
@@ -183,8 +238,11 @@ public class MetadataService(Settings s)
             m.Directors = Names(x, "created_by");
             if (x.TryGetProperty("seasons", out var seasons))
                 foreach (var se in seasons.EnumerateArray())
-                    if (Str(se, "poster_path") is { Length: > 0 } sp)
-                        Add(m.SeasonPosters, se.GetProperty("season_number").GetInt32(), Img + "w780" + sp);
+                {
+                    var number = se.GetProperty("season_number").GetInt32();
+                    if (se.TryGetProperty("episode_count", out var ec) && ec.TryGetInt32(out var count)) m.SeasonEpisodes[number] = count;
+                    if (Str(se, "poster_path") is { Length: > 0 } sp) Add(m.SeasonPosters, number, Img + "w780" + sp);
+                }
         }
         else
         {

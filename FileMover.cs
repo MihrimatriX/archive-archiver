@@ -32,6 +32,7 @@ public static class FileMover
             return;
         }
 
+        if (!Holds(target, new FileInfo(source).Length)) throw new IOException("Hedef sürücü FAT32: 4 GB ve üstü dosyaları almıyor (exFAT ya da NTFS olmalı)");
         var part = target + PartSuffix;
         TryDelete(part);   // left by a crash or power cut mid-copy: never complete, and CreateNew would trip over it
         try
@@ -82,6 +83,17 @@ public static class FileMover
         while (dir is not null && !Directory.Exists(dir)) dir = Path.GetDirectoryName(dir);
         return dir is not null && GetDiskFreeSpaceEx(dir.TrimEnd('\\') + '\\', out var available, out _, out _) ? (long)Math.Min(available, long.MaxValue) : null;
     }
+
+    /// Whether the drive path is on can hold a file this big: FAT32, on many a USB stick, ends one byte short of 4 GB.
+    /// Yes when Windows can't tell, as for a network share.
+    public static bool Holds(string path, long size)
+    {
+        if (size <= uint.MaxValue) return true;
+        try { return Holds(size, new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).DriveFormat); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return true; }
+    }
+
+    internal static bool Holds(long size, string format) => size <= uint.MaxValue || !format.StartsWith("FAT", StringComparison.OrdinalIgnoreCase);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

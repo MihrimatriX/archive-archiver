@@ -6,6 +6,7 @@ namespace ArchiveArchiver;
 /// SeasonGuessed: the name has an episode but no season ("12. Bölüm"), so Season is only an assumption (1).
 /// TitleGuessed: the file is only called "film" and its folder has no year, so the folder's name is a guess at the title.
 /// A season without an episode: a file in a season folder whose name doesn't say which episode it is.
+/// Episode is the number the file gives, which may count on through the seasons ("Kurtlar Vadisi 97. Bölüm"): see Meta.Locate.
 /// LastEpisode: the file holds more than one ("S01E01-E02"); Episode is the first of them.
 public record ParsedName(string Title, int? Year, int? Season, int? Episode, bool SeasonGuessed = false, bool TitleGuessed = false, int? LastEpisode = null)
 {
@@ -14,13 +15,15 @@ public record ParsedName(string Title, int? Year, int? Season, int? Episode, boo
     /// Every episode in the file; none for a film or when the name doesn't say.
     public IEnumerable<int> Episodes => Episode is int e ? Enumerable.Range(e, (LastEpisode ?? e) - e + 1) : [];
 
-    /// Set on what reads as a film but may well be an episode ("Band.of.Brothers.Part.01", "The.Daily.Show.2024.03.12"): that reading.
+    /// Set on what reads as a film but may well be an episode ("Band.of.Brothers.Part.01", "The.Daily.Show.2024.03.12",
+    /// "Leyla ile Mecnun 103"): that reading.
     public ParsedName? AsEpisode { get; init; }
 
     /// Other ways to read the name, for when nothing fits the first: the year belongs to the title ("Wonder Woman 1984",
     /// "2001 - A Space Odyssey"), the film has a number in somebody's list ("1. Iron Man (2008)"), the title stands there in two
-    /// languages ("Fight Club - Dövüş Kulübü", "Se7en (Yedi)"), or it is no film but an episode. Half a title only counts
-    /// together with the year; what is in brackets may be a remark, so there the part before them does without.
+    /// languages ("Fight Club - Dövüş Kulübü", "Se7en (Yedi)"), its last word is a release tag ("Avatar 3D"), or it is no film
+    /// but an episode. Half a title only counts together with the year; what is in brackets may be a remark, so there the part
+    /// before them does without.
     public IEnumerable<ParsedName> Others()
     {
         if (Title.Length == 0) yield break;
@@ -40,6 +43,7 @@ public record ParsedName(string Title, int? Year, int? Season, int? Episode, boo
             yield return this with { Title = both.Groups["title"].Value };
             if (Year is not null) yield return this with { Title = both.Groups["other"].Value };
         }
+        if (NameParser.WithoutLastTag(Title) is { } bare) yield return this with { Title = bare };
         if (AsEpisode is { Title.Length: > 0 }) yield return AsEpisode;
     }
 }
@@ -47,24 +51,26 @@ public record ParsedName(string Title, int? Year, int? Season, int? Episode, boo
 public static partial class NameParser
 {
     private const string Sep = "[ ._-]*", SeasonWord = "(?:sezon|season)", EpisodeWord = "(?:b[öo]l[üu]m|episode)";
-    private const string NoYear = @"(?!(?:19|20)\d{2}\b)";
+    private const string NoYear = @"(?!(?:19|20)\d{2}\b)", Nth = "(?:st|nd|rd|th)?";
     private const RegexOptions AnyCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-    // S01E02, s1e2, S01.E02, S01Ep02, S01B02 (Sezon/Bölüm), "S01 3. Bölüm", and with more than one: S01E01-E02, S01E01E02, S01E01-02;
-    // 1x02; "1. Sezon 3. Bölüm", "Season 1 Episode 3", "Season 1 Ep 3"; "3. Bölüm 1. Sezon".
+    // S01E02, s1e2, S01.E02, S01xE02, S01Ep02, S01B02 (Sezon/Bölüm), "S01 3. Bölüm", and with more than one: S01E01-E02, S01E01E02,
+    // S01E01-02; 1x02, S01x02; "1. Sezon 3. Bölüm", "Season 1 Episode 3", "2nd Season Episode 3", "Season 1 Ep 3"; "3. Bölüm 1. Sezon".
     // In "24 Season 1 Episode 3" the number before the word is the show's name.
-    [GeneratedRegex(@"\bS(?<s>\d{1,2})" + Sep + "(?:(?:[EB]|(?:EP|" + EpisodeWord + @")[ ._-]?)(?<e>\d{1,4})(?:[ ._&+-]{0,3}EP?(?<last>\d{1,4})|-(?<last>\d{1,3})\b)*"
+    [GeneratedRegex(@"\bS(?<s>\d{1,2})" + Sep + "(?:x[ ._-]?)?(?:(?:[EB]|(?:EP|" + EpisodeWord + @")[ ._-]?)(?<e>\d{1,4})(?:[ ._&+-]{0,3}EP?(?<last>\d{1,4})|-(?<last>\d{1,3})\b)*"
             + @"|(?<e>\d{1,4})" + Sep + EpisodeWord + @"\b)"
-        + @"|\b(?<s>\d{1,2})x(?<e>\d{2,3})\b(?:-(?:\d{1,2}x)?(?<last>\d{2,3})\b)?"
-        + @"|(?:\b(?<s>\d{1,2})" + Sep + "(?:sezon|season(?!" + Sep + @"\d{1,2}(?!\d)" + Sep + "(?:" + EpisodeWord + "|EP?)?" + Sep + @"\d{1,3}\b))"
+        + @"|\bS(?<s>\d{1,2})x(?<e>\d{1,3})\b|\b(?<s>\d{1,2})x(?<e>\d{2,3})\b(?:-(?:\d{1,2}x)?(?<last>\d{2,3})\b)?"
+        + @"|(?:\b(?<s>\d{1,2})" + Nth + Sep + "(?:sezon|season(?!" + Sep + @"\d{1,2}(?!\d)" + Sep + "(?:" + EpisodeWord + "|EP?)?" + Sep + @"\d{1,3}\b))"
             + @"|\b" + SeasonWord + Sep + @"(?<s>\d{1,2})(?!\d))" + Sep
             + @"(?:(?<e>\d{1,4})" + Sep + EpisodeWord + @"\b|(?:" + EpisodeWord + "|EP?)" + Sep + @"(?<e>\d{1,4})\b)"
         + @"|\b(?:" + NoYear + @"(?<e>\d{1,4})" + Sep + EpisodeWord + "|" + EpisodeWord + Sep + @"(?<e>\d{1,4}))" + Sep
             + @"(?:(?<s>\d{1,2})" + Sep + SeasonWord + @"\b|" + SeasonWord + Sep + @"(?<s>\d{1,2})\b)", AnyCase)]
     private static partial Regex EpisodeRx();
 
-    // "Gibi 1.Sezon 3", "Breaking Bad - Season 1 - 03". Not the sound in "Open Season 2 5.1".
-    [GeneratedRegex(@"(?:\b(?<s>\d{1,2})" + Sep + @"sezon|\b" + SeasonWord + Sep + @"(?<s>\d{1,2})(?!\d))[ ._-]+" + NoYear + @"(?<e>\d{1,3})\b(?![ .]\d\b)", AnyCase)]
+    // "Gibi 1.Sezon 3", "Breaking Bad - Season 1 - 03", "Dark S2 - 05", "Jujutsu Kaisen 2nd Season - 05", "Attack on Titan S4 Part 2 - 05".
+    // Not the sound in "Open Season 2 5.1", nor the picture in "Dark.S02.720".
+    [GeneratedRegex(@"(?:\b(?<s>\d{1,2})" + Sep + @"sezon|\b(?<s>\d{1,2})(?:st|nd|rd|th)[ ._-]?season|\bS(?<s>\d{1,2})|\b" + SeasonWord + Sep + @"(?<s>\d{1,2})(?!\d))"
+        + @"(?:[ ._-]+(?:part|cour)[ ._-]?\d)?[ ._-]+" + NoYear + @"(?!(?:480|576|720|1080|2160)\b|1[02][ ._-]bit)(?<e>\d{1,4})(?:v\d)?\b(?![ .]\d\b)", AnyCase)]
     private static partial Regex SeasonNumberRx();
 
     // Episodes of a short series, or a film in parts: "Band.of.Brothers.Part.01", "Planet Earth 01 of 11". Only a guess (AsEpisode).
@@ -74,6 +80,15 @@ public static partial class NameParser
     // Daily shows go by their date: "The.Daily.Show.2024.03.12", "Haberler 12.03.2024".
     [GeneratedRegex(@"(?<!\d)(?:(?:19|20)\d{2}[ ._-](?:0[1-9]|1[0-2])[ ._-](?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|[12]\d|3[01])[ ._-](?:0[1-9]|1[0-2])[ ._-](?:19|20)\d{2})(?!\w)")]
     private static partial Regex AirDateRx();
+
+    // "Lost - 1.03 - Tabula Rasa", "Dark 1.01". Only a guess too.
+    [GeneratedRegex(@"(?<=\p{L}[ ._-]{1,3})(?<s>\d{1,2})\.(?<e>\d{2})(?=$|[ ._-])")]
+    private static partial Regex DottedEpisodeRx();
+
+    // What is left of the name ends in a number: "One Piece - 1001", "Kara Sevda 12", "Dark 101", "Naruto - Episode 135", or is one
+    // ("1001", "Bölüm 3"). An episode when no film is called that. One digit is a sequel: "Recep Ivedik 7", "Star Wars Episode 4".
+    [GeneratedRegex(@"^(?:(?<title>.*?\p{L}.*?)[ -]+(?:" + EpisodeWord + " )?" + NoYear + @"(?<e>\d{2,4})|" + NoYear + @"(?<e>\d{2,4})|" + EpisodeWord + @" (?<e>\d{1,4}))$", AnyCase)]
+    private static partial Regex NumberedRx();
 
     // "Lost.1x1", after a name only; "4x4" is a car.
     [GeneratedRegex(@"(?<=[\p{L}\d][ ._-]{1,3})(?!4x4)(?<s>\d{1,2})x(?<e>\d)\b", AnyCase)]
@@ -92,10 +107,22 @@ public static partial class NameParser
     [GeneratedRegex(@"(?: S(?<s>\d{1,2}))? - " + NoYear + @"(?<e>\d{2,4})(?:v\d)?(?=$|[ (])", AnyCase)]
     private static partial Regex AnimeEpisodeRx();
 
-    // A season folder: "Season 1", "S2", "2. Sezon", "Leyla ile Mecnun 2. Sezon", "Breaking.Bad.S01.1080p".
+    // A season folder: "Season 1", "S2", "2. Sezon", "2nd Season", "Leyla ile Mecnun 2. Sezon", "Breaking.Bad.S01.1080p".
     // What stands before the match is the show's name.
-    [GeneratedRegex(@"^S\s*(?<s>\d{1,2})$|\bS(?<s>\d{2})\b|\b(?<s>\d{1,2})" + Sep + SeasonWord + @"\b|\b" + SeasonWord + Sep + @"(?<s>\d{1,2})\b", AnyCase)]
+    [GeneratedRegex(@"^S\s*(?<s>\d{1,2})$|\bS(?<s>\d{2})\b|\b(?<s>\d{1,2})" + Nth + Sep + SeasonWord + @"\b|\b" + SeasonWord + Sep + @"(?<s>\d{1,2})\b", AnyCase)]
     private static partial Regex SeasonFolderRx();
+
+    // A folder of all seasons is none: "Friends 1-10 Sezon", "Friends S01-S10", "Seasons 1-5", "Gibi Tüm Sezonlar", "Friends The Complete Series".
+    [GeneratedRegex(@"\bS(?<from>\d{1,2})(?:[ ._]?-[ ._]?S|-)(?<to>\d{1,2})\b|\b" + SeasonWord + @"(?:lar|s)?[ ._]*(?<from>\d{1,2})-(?<to>\d{1,2})\b"
+        + @"|(?<![\d-])\b(?<from>\d{1,2})-(?<to>\d{1,2})[ ._]*" + SeasonWord + @"(?:lar|s)?\b"
+        + @"|\bt[üu]m[ ._](?:sezonlar|b[öo]l[üu]mler)\b|\ball[ ._](?:seasons|episodes)\b|\b(?:the[ ._])?complete[ ._](?:series|seasons)\b", AnyCase)]
+    private static partial Regex AllSeasonsRx();
+
+    // Folders that say what is in them, not whose it is: "Breaking Bad\Specials". As Matcher.Norm writes them.
+    private static readonly HashSet<string> Inside = ["specials", "ozel bolumler", "bolumler", "episodes", "extras", "ekstralar", "bonus", "video", "videos", "hd", "sd", "dvd", "bd"];
+    // ...unless they lie right under one of these: "Diziler\Extras\S01E01.mkv" is the show Extras.
+    private static readonly HashSet<string> Shelves = ["", "diziler", "dizi", "yerli diziler", "yabanci diziler", "filmler", "film", "sinema", "tv", "tv shows", "tv series", "series", "shows",
+        "movies", "films", "video", "videos", "videolar", "anime", "animeler", "belgesel", "belgeseller", "download", "downloads", "indirilenler", "media", "medya", "arsiv", "archive"];
 
     // Only looked for in a season folder, where a bare number can't be a film: "03", "3 - Pilot", "Bölüm 3", "Episode 03", "E3".
     [GeneratedRegex(@"^(?:" + EpisodeWord + @"|EP?)?" + Sep + @"(?<e>\d{1,3})(?=$|[ ._-])", AnyCase)]
@@ -141,20 +168,33 @@ public static partial class NameParser
     private static partial Regex PartRx();
 
     // Everything from the first release tag onwards is noise.
-    [GeneratedRegex(@"\b(m?(?:2160|1080|720|576|480)p|1080i|\d{3,4}x\d{3,4}|4k|uhd|full[ ._-]?hd|hdr|hdr10(?:plus|\+)?|1[02][ ._-]?bit|(?:cd|dis[ck])[ ._-]?[1-9]"
-        + @"|blu[ ._-]?ray|brrip|bdrip|webrip|web[ ._-]?dl|hdrip|dvdrip|dvdscr|hdtv|hdcam|hdts|camrip|telesync|x264|x265|h264|h265|hevc|avc|xvid|divx|aac|ac3|dts|ddp?5\.1"
-        + @"|(?:bd|br)?remux|repack|remastered|extended|unrated|director'?s[ ._-]?cut"
-        + @"|tr[ ._-]?(?:dublaj|dub|dubbed|dual)|tr[ ._+&-]{1,3}eng?|eng?[ ._+&-]{1,3}tr|dublaj|türkçe|turkce|altyaz[ıi]l?[ıi]?|full[ ._-]?(?:[iİ]zle|film)|tek[ ._-]?par[çc]a)(?!\w)", AnyCase)]   // else "HDRIP" is missed when built on a Turkish Windows
+    [GeneratedRegex(@"\b(m?(?:2160|1080|720|576|480)p(?:\d{2})?|1080i|\d{2,3}[ ._-]?fps|\d{3,4}x\d{3,4}|4k|uhd|full[ ._-]?hd|hdr|hdr10(?:plus|\+)?|dovi|dolby[ ._-]?vision|1[02][ ._-]?bit"
+        + @"|(?:cd|dis[ck]|dvd)[ ._-]?[1-9]|3d[ ._-]{1,3}(?:(?:half|full|h)[ ._-]?)?(?:sbs|ou|tab)|(?:(?:half|full|h)[ ._-]?)?sbs|half[ ._-]?ou"
+        + @"|blu[ ._-]?ray|brrip|bdrip|webrip|web[ ._-]?dl|hdrip|dvdrip|dvdscr|hdtv(?:rip)?|pdtv|dvb(?:rip)?|tv-?rip|sat-?rip|vhs-?rip|hdcam|hdts|camrip|telesync"
+        + @"|[xh][ ._-]?26[45]|hevc|avc|av1|vp9|xvid|divx|aac|(?:e-?)?ac-?3|dts(?:-?(?:hd|x))?|truehd|atmos|flac|(?:aac|e?ac3|dts|truehd|flac|opus|ddp?|dd\+)[ ._-]?[1-9][ .][0-2]"
+        + @"|(?:bd|br|uhd)?remux|repack|rerip|remastered|extended|unrated|uncensored|director['’]?s[ ._-]?cut|theatrical[ ._-]?(?:cut|version)|(?:the[ ._-])?final[ ._-]?cut"
+        + @"|(?:special|ultimate|collector['’]?s|anniversary|deluxe|limited)[ ._-]?edition"
+        + @"|tr[ ._-]?(?:dublaj|dub|dubbed|dual)|tr[ ._+&-]{1,3}eng?|eng?[ ._+&-]{1,3}tr|dublaj|türkçe|turkce|altyaz[ıi]l?[ıi]?|sans[üu]rs[üu]z|or[iİ]?j[iİ]nal[ ._-]?(?:d[iİ]l|ses)"
+        + @"|(?:yerl[iİ]|yabanc[ıi])[ ._-]?(?:f[iİ]lm|d[iİ]z[iİ])|full[ ._-]?(?:[iİ]zle|f[iİ]lm)|tek[ ._-]?par[çc]a|vostfr|subfrench|truefrench|multi-?subs?|korsub)(?!\w)", AnyCase)]   // else "HDRIP" is missed when built on a Turkish Windows
     private static partial Regex TagRx();
 
     // Tags that are words or parts of titles too ("Madame Web", "The Dual"). Written in capitals after a name that isn't
     // ("Joker.NF.WEB"), they are tags...
-    [GeneratedRegex(@"\b(?:WEB|DV|NF|AMZN|DSNP|HMAX|ATVP|DUAL|MULTI|PROPER|IMAX|INTERNAL|TR|TUR|EN|ENG|HD|TS|CAM)\b")]
+    [GeneratedRegex(@"\b(?:WEB|DV|NF|AMZN|DSNP|HMAX|ATVP|HULU|MUBI|BLUTV|EXXEN|DUAL|MULTI|PROPER|IMAX|INTERNAL|LIMITED|UNCUT|FESTIVAL|COMPLETE|OPUS|TR|TUR|EN|ENG|HD|FHD|SD|HQ|BD|DVD|TS|CAM|HOU"
+        + @"|SUB|SUBBED|DUB|DUBBED|FRENCH|GERMAN|ITALIAN|SPANISH|RUSSIAN|ITA|GER|RUS|KOR|JPN)\b")]
     private static partial Regex CapitalTagRx();
 
     // ...and so are most of them at the very end.
-    [GeneratedRegex(@"[ ._-]+(?:nf|amzn|dsnp|hmax|atvp|dual|multi|proper|imax|tr|turkish|hd|[iİ]zle)[ ._-]*$", AnyCase)]
+    [GeneratedRegex(@"[ ._-]+(?:nf|amzn|dsnp|hmax|atvp|dual|multi|proper|imax|tr|turkish|hd|fhd|hq|bd|dvd|[iİ]zle)[ ._-]*$", AnyCase)]
     private static partial Regex LastTagRx();
+
+    // These end titles as well ("Saw 3D", "Mr. Holland's Opus", "The Darjeeling Limited"): only another way to read it.
+    [GeneratedRegex(@"[ -]+(?:3d|uncut|limited|opus|restored|imax|web|complete|theatrical)$", AnyCase)]
+    private static partial Regex MaybeTagRx();
+
+    // Windows' name for a second copy: "Avatar - Kopya", "Avatar - Copy (2)".
+    [GeneratedRegex(@"[ ._]-[ ._](?:kopya|copy)(?:[ ._]?\(\d{1,2}\))?$", AnyCase)]
+    private static partial Regex CopyRx();
 
     [GeneratedRegex(@"\[[^\]]*\]|\{[^}]*\}")]
     private static partial Regex BracketRx();
@@ -169,25 +209,45 @@ public static partial class NameParser
         var stem = Path.GetFileNameWithoutExtension(path);
         var parsed = ParseName(stem);
 
-        // the nearest folder that is more than a season's: the show's, or the film's own
+        // the nearest folder that is more than a season's, a disc's or "1080p": the show's, or the film's own
         ParsedName? show = null;
         int? season = null;
         var onlySeason = false;   // the folder is called "Season 1" and nothing else
-        for (var dir = Path.GetDirectoryName(path); dir is not null && show is null; dir = Path.GetDirectoryName(dir))
+        var dir = Path.GetDirectoryName(path);
+        for (; dir is not null && show is null; dir = Path.GetDirectoryName(dir))
         {
             var folder = Path.GetFileName(dir);
-            var m = SeasonFolderRx().Match(folder);
-            var name = m.Success ? folder[..m.Index].Trim(' ', '.', '_', '-', '(', '[') : folder;
-            if (m.Success && season is null) (season, onlySeason) = (int.Parse(m.Groups["s"].Value), name.Length == 0);
-            if (name.Length > 0 || !m.Success) show = ParseName(name);
+            var all = AllSeasonsRx().Match(folder);
+            if (all.Groups["from"].Success && int.Parse(all.Groups["from"].Value) >= int.Parse(all.Groups["to"].Value)) all = Match.Empty;   // "24-1. Sezon"
+            var one = all.Success ? Match.Empty : SeasonFolderRx().Match(folder);
+            if (!all.Success && !one.Success)
+            {
+                if (OnlyTags(folder)) continue;
+                // with a season folder in it, it is the show's: "Diziler\Episodes\Season 1"
+                if (season is null && Inside.Contains(Matcher.Norm(folder)) && !Shelves.Contains(Matcher.Norm(Path.GetFileName(Path.GetDirectoryName(dir)) ?? "")))
+                {
+                    if (Matcher.Norm(folder) is "specials" or "ozel bolumler") season = 0;   // where TMDb has them
+                    continue;
+                }
+            }
+            var name = all.Success || one.Success ? folder[..(all.Success ? all : one).Index].Trim(' ', '.', '_', '-', '(', '[') : folder;
+            if (one.Success && season is null) (season, onlySeason) = (int.Parse(one.Groups["s"].Value), name.Length == 0);
+            if (name.Length == 0 ? !all.Success && !one.Success : !OnlyTags(name)) show = ParseName(name);
         }
+        // "Heat (1995)\Heat\Heat.mkv": the folder above has the year
+        if (show is { Year: null, Title.Length: > 0 } && dir is not null && ParseName(Path.GetFileName(dir)) is { Year: not null } above && Matcher.Norm(above.Title) == Matcher.Norm(show.Title))
+            show = show with { Year = above.Year };
         var owner = show ?? new ParsedName("", null, null, null);
         if (parsed.AsEpisode is { Title.Length: 0 } nameless)   // "Band of Brothers\Part 01.mkv"
-            parsed = parsed with { AsEpisode = owner.Title.Length == 0 ? null : nameless with { Title = owner.Title, Year = nameless.Year ?? owner.Year } };
+            // no show is called "Filmler", and "300 (2006)\300.mkv" is no episode 300
+            parsed = parsed with { AsEpisode = Shelves.Contains(Matcher.Norm(owner.Title)) || Matcher.Norm(owner.Title) == Matcher.Norm(parsed.Title) ? null
+                                               : nameless with { Title = owner.Title, Year = nameless.Year ?? owner.Year } };
 
         if (!parsed.IsEpisode && season is not null && owner.Title.Length > 0)
         {
-            var here = new ParsedName(owner.Title, owner.Year, season, BareEpisode(stem, owner.Title, season.Value) ?? parsed.AsEpisode?.Episode);
+            // "Area 51.mkv" in there is an episode's name, not number 51
+            var said = parsed.AsEpisode is { } a && (PartOfRx().IsMatch(stem) || Matcher.Norm(a.Title) == Matcher.Norm(owner.Title)) ? a.Episode : null;
+            var here = new ParsedName(owner.Title, owner.Year, season, BareEpisode(stem, owner.Title, season.Value) ?? said);
             // "Game of Thrones\Season 1\Winter Is Coming.mkv" doesn't say which episode it is, but it is one. A film among them has its year.
             if (here.Episode is not null || (onlySeason && (parsed.Year is null || parsed.AsEpisode is not null))) return here;
             // "Open Season 2 (2008)\Open Season 2.mkv" is no season: a film first, and the folder has its year
@@ -197,7 +257,7 @@ public static partial class NameParser
         }
         if (parsed.SeasonGuessed && season is not null) parsed = parsed with { Season = season, SeasonGuessed = false };
         if (parsed.Title.Length == 0) return parsed with { Title = owner.Title, Year = parsed.Year ?? owner.Year };
-        if (!parsed.IsEpisode && owner.Title.Length > 0 && GenericRx().IsMatch(parsed.Title))
+        if (!parsed.IsEpisode && owner.Title.Length > 0 && (GenericRx().IsMatch(parsed.Title) || OnlyTags(parsed.Title)))
             return parsed with { Title = owner.Title, Year = parsed.Year ?? owner.Year, TitleGuessed = owner.Year is null };
         if (owner.Year is null) return parsed;
         var folderSays = Matcher.Norm(owner.Title);
@@ -234,15 +294,29 @@ public static partial class NameParser
         PartRx().Match(Path.GetFileNameWithoutExtension(file)) is { Success: true } a && PartRx().Match(Path.GetFileNameWithoutExtension(other)) is { Success: true } b
         && a.Groups["n"].Value != b.Groups["n"].Value;
 
+    /// "1080p", "[BluRay x265]", "Türkçe Dublaj": a name of release tags only.
+    private static bool OnlyTags(string name) =>
+        name.Any(char.IsLetterOrDigit) && !CapitalTagRx().Replace(TagRx().Replace(name.Replace('_', ' '), " "), " ").Any(char.IsLetterOrDigit);
+
+    /// "Avatar 3D" without the 3D; null when the last word is no such tag, or there would be no title left.
+    internal static string? WithoutLastTag(string title) =>
+        MaybeTagRx().Match(title) is { Success: true } tag && Says(title[..tag.Index]) ? title[..tag.Index] : null;
+
     /// What reads as a film, read as an episode: a numbered part, or a show that goes by its date. Its season is a guess.
     private static ParsedName? MaybeEpisode(string name)
     {
         var part = PartOfRx().Match(name);
         var m = part.Success ? part : AirDateRx().Match(name);
+        if (!m.Success && DottedEpisodeRx().Match(name) is { Success: true } dotted)
+            return ParseName(name[..dotted.Index]) with { Season = int.Parse(dotted.Groups["s"].Value), Episode = Episode(dotted), TitleGuessed = true, AsEpisode = null };
         if (!m.Success) return null;
         var show = ParseName(name[..m.Index]);
         return new(show.Title, show.Year, 1, part.Success ? Episode(part) : null, SeasonGuessed: true);
     }
+
+    /// The same for a title with a number at its end: "Kara Sevda 12".
+    private static ParsedName? Numbered(string title) =>
+        NumberedRx().Match(title) is { Success: true } m ? new(m.Groups["title"].Value, null, 1, Episode(m), SeasonGuessed: true) : null;
 
     /// Without the brackets a cut left open: "Avatar (" is Avatar, "Leon (Uzun" Leon. "Se7en (Yedi)" and "(500) Days of Summer" stay whole.
     private static string Closed(string name)
@@ -260,7 +334,7 @@ public static partial class NameParser
 
     public static ParsedName ParseName(string name)
     {
-        name = SiteRx().Replace(name.Replace('_', ' '), "");
+        name = CopyRx().Replace(SiteRx().Replace(name.Replace('_', ' '), ""), "");
         var anime = GroupRx().IsMatch(name);
         var plain = BracketRx().Replace(name, " ");
         var dated = Years(plain).Count > 0;
@@ -312,8 +386,9 @@ public static partial class NameParser
         while (year is null && LastTagRx().Match(name) is { Success: true } end && Says(name[..end.Index])) name = name[..end.Index];
         year ??= late;
 
-        name = SpacesRx().Replace(Closed(name.Replace('.', ' ')), " ");
-        return new ParsedName(ListNumberRx().Replace(name, ""), year, season, episode, guessed, LastEpisode: lastEpisode) { AsEpisode = asEpisode };
+        var title = ListNumberRx().Replace(SpacesRx().Replace(Closed(name.Replace('.', ' ')), " "), "");
+        if (!ep.Success && year is null) asEpisode ??= Numbered(title);
+        return new ParsedName(title, year, season, episode, guessed, LastEpisode: lastEpisode) { AsEpisode = asEpisode };
     }
 
     /// Run with: ArchiveArchiver.exe --selftest   (exit code 0 = ok)
@@ -374,6 +449,14 @@ public static partial class NameParser
         // a bare number is an episode only in an anime release
         Check("[SubsPlease] Frieren - 05 (1080p) [ABCD1234]", "Frieren", null, 1, 5, true);
         Check("[Grup] Mushoku Tensei S2 - 05v2", "Mushoku Tensei", null, 2, 5);
+        // the season before a number, the way anime releases write it
+        Check("[Grup] Jujutsu Kaisen 2nd Season - 05 (1080p)", "Jujutsu Kaisen", null, 2, 5);
+        Check("Jujutsu Kaisen 2nd Season - 05", "Jujutsu Kaisen", null, 2, 5);
+        Check("Attack on Titan S4 Part 2 - 05", "Attack on Titan", null, 4, 5);
+        Check("Dark S01xE02", "Dark", null, 1, 2);
+        Check("Dark S01x02", "Dark", null, 1, 2);
+        Check("Dark.S02.720p.BluRay", "Dark S02", null);
+        Check("Dark.S02.720.BluRay", "Dark S02 720", null);
         Check("Naruto - 135", "Naruto - 135", null);
         // films in parts stay films
         Check("Harry Potter ve Ölüm Yadigarları Bölüm 2", "Harry Potter ve Ölüm Yadigarları Bölüm 2", null);
@@ -402,6 +485,14 @@ public static partial class NameParser
         Check("Joker 10bit", "Joker", null);
         foreach (var tag in new[] { "TR", "TR.EN", "TR-EN.DUAL", "TRDUAL", "TRdub", "Turkish", "HD", "Full HD izle", "izle", "m1080p", "HDCAM", "TS", "BDRemux", "Remastered", "Full Film", "(TR)" })
             Check($"Inception {tag} 1080p", "Inception", null);
+        foreach (var tag in new[] { "3D HSBS", "3D.Half-OU", "HSBS", "60fps", "2160p60", "AV1", "OPUS", "Opus 5.1", "TrueHD Atmos 7.1", "DoVi", "Dolby Vision", "EAC3", "H.264", "LIMITED", "TVRip", "SATRip", "VHSRip",
+                                    "DVD", "DVD1", "BD", "HQ", "UNCUT", "Sansürsüz", "Orjinal Dil", "ORİJİNAL DİL", "Yerli Film", "YERLİ FİLM", "Theatrical Cut", "The Final Cut", "Special Edition", "VOSTFR", "- Kopya", "- Copy (2)" })
+            Check($"Inception {tag}", "Inception", null);
+        Check("The Final Cut", "The Final Cut", null);
+        Check("Saw 3D", "Saw 3D", null);
+        Check("The Darjeeling Limited", "The Darjeeling Limited", null);
+        Check("Mr. Holland's Opus", "Mr Holland's Opus", null);
+        Check("Uncut Gems", "Uncut Gems", null);
         Check("Matrix Türkçe Dublaj 1999", "Matrix", 1999);
         Check("Matrix tr 1080p 1999", "Matrix", 1999);
         Check("Matrix.720p.1920x1080", "Matrix", null);
@@ -440,6 +531,17 @@ public static partial class NameParser
         Maybe(@"D:\Open Season 2 (2008)\Open Season 2.mkv", "Open Season 2", 2008, new("Open", null, 2, null, TitleGuessed: true));
         Maybe(@"D:\Leyla ile Mecnun 3. Sezon\Veda.mkv", "Veda", null, new("Leyla ile Mecnun", null, 3, null, TitleGuessed: true));
         Maybe(@"D:\Dune.Part.1.mkv", "Dune Part 1", null, null);
+        // a number at the end, when no film is called that
+        Maybe(@"D:\One Piece - 1001.mkv", "One Piece - 1001", null, new("One Piece", null, 1, 1001, SeasonGuessed: true));
+        Maybe(@"D:\Naruto Shippuuden - Episode 135.mkv", "Naruto Shippuuden - Episode 135", null, new("Naruto Shippuuden", null, 1, 135, SeasonGuessed: true));
+        Maybe(@"D:\Leyla ile Mecnun 103.720p.mkv", "Leyla ile Mecnun 103", null, new("Leyla ile Mecnun", null, 1, 103, SeasonGuessed: true));
+        Maybe(@"D:\Dark.101.mkv", "Dark 101", null, new("Dark", null, 1, 101, SeasonGuessed: true));
+        Maybe(@"D:\Dark 1.01.mkv", "Dark 1 01", null, new("Dark", null, 1, 1, TitleGuessed: true));
+        Maybe(@"D:\Diziler\Gibi\Bölüm 3.mp4", "Bölüm 3", null, new("Gibi", null, 1, 3, SeasonGuessed: true));
+        Maybe(@"D:\Filmler\300.mkv", "300", null, null);
+        Maybe(@"D:\Filmler\300 (2006)\300.mkv", "300", 2006, null);
+        Maybe(@"D:\Diziler\Friends 1-10 Sezon\12.avi", "12", null, new("Friends", null, 1, 12, SeasonGuessed: true));
+        foreach (var film in new[] { "Recep Ivedik 7", "Star Wars Episode 4", "Blade Runner 2049", "12 Monkeys" }) Maybe($@"D:\{film}.mkv", film, null, null);
         Maybe(@"D:\Kill.Bill.1of2.avi", "Kill Bill 1of2", null, null);
         if (!OtherPart("Gladyator.CD1.avi", "Gladyator.CD2.avi") || OtherPart("Gladyator.CD1.avi", "Gladyator.1080p.mkv")) throw new Exception("filmin iki parçası kopya sayıldı");
 
@@ -462,18 +564,39 @@ public static partial class NameParser
         InFolder(@"D:\Diziler\Lost\Season 2\03.720p.mkv", "Lost", null, 2, 3);
         InFolder(@"D:\Diziler\Dark (2017)\Dark.S01E02.mkv", "Dark", 2017, 1, 2);
         InFolder(@"D:\Diziler\Band of Brothers\Season 1\Part 04.mkv", "Band of Brothers", null, 1, 4);
+        // folders that say nothing about the show are passed over
+        InFolder(@"D:\Diziler\Breaking Bad\Season 1\Disc 1\S01E01.mkv", "Breaking Bad", null, 1, 1);
+        InFolder(@"D:\Diziler\Breaking Bad\Season 1\1080p\03.mkv", "Breaking Bad", null, 1, 3);
+        InFolder(@"D:\Diziler\Breaking Bad\[1080p BluRay x265]\S01E02.mkv", "Breaking Bad", null, 1, 2);
+        InFolder(@"D:\Diziler\Breaking Bad\Specials\S00E01.mkv", "Breaking Bad", null, 0, 1);
+        InFolder(@"D:\Diziler\Breaking Bad\Specials\03.mkv", "Breaking Bad", null, 0, 3);
+        InFolder(@"D:\Diziler\Gibi\Bölümler\3. Bölüm.mp4", "Gibi", null, 1, 3, true);
+        InFolder(@"D:\Diziler\Friends 1-10 Sezon\5. Sezon\12.avi", "Friends", null, 5, 12);
+        InFolder(@"D:\Diziler\Friends S01-S10\Friends S05\12.avi", "Friends", null, 5, 12);
+        InFolder(@"D:\Diziler\Jujutsu Kaisen 2nd Season\05.mkv", "Jujutsu Kaisen", null, 2, 5);
+        InFolder(@"D:\Diziler\Battlestar Galactica (2003)\Battlestar Galactica\S01E01.mkv", "Battlestar Galactica", 2003, 1, 1);
+        // ...but these are shows
+        InFolder(@"D:\Diziler\Extras\S01E01.mkv", "Extras", null, 1, 1);
+        InFolder(@"D:\Diziler\Episodes\Season 1\S01E01.mkv", "Episodes", null, 1, 1);
+        InFolder(@"D:\Diziler\24-1. Sezon\03.mkv", "24", null, 1, 3);
+        // an episode's name isn't its number
+        InFolder(@"D:\Diziler\Lost\Season 1\Area 51.mkv", "Lost", null, 1, null);
         // without a number it still belongs to the season
         InFolder(@"D:\Diziler\Game of Thrones\Season 1\Winter Is Coming.mkv", "Game of Thrones", null, 1, null);
         InFolder(@"D:\Diziler\Gibi\1. Sezon\Kamera Arkası.mp4", "Gibi", null, 1, null);
         InFolder(@"D:\Diziler\The Daily Show\Season 29\The.Daily.Show.2024.03.12.mkv", "The Daily Show", null, 29, null);
 
         void Film(string path, string title, int? year, bool guessed = false) =>
-            Same(path, Parse(path), new ParsedName(title, year, null, null, TitleGuessed: guessed));
+            Same(path, Parse(path) with { AsEpisode = null }, new ParsedName(title, year, null, null, TitleGuessed: guessed));
         Film(@"D:\Filmler\Bölüm 3.mp4", "Bölüm 3", null);                       // no season folder: could be a film
         Film(@"D:\Filmler\300.mkv", "300", null);
         Film(@"D:\Filmler\Gladiator (2000)\film.mkv", "Gladiator", 2000);       // a name that says nothing: the folder's
         Film(@"D:\Filmler\Gladiator.2000.1080p\title_t00.mkv", "Gladiator", 2000);
         Film(@"D:\İndirilenler\movie.1080p.mkv", "İndirilenler", null, true);   // and only a guess when it has no year
+        Film(@"D:\Filmler\Heat (1995)\1080p\film.mkv", "Heat", 1995);
+        Film(@"D:\Filmler\Heat (1995)\1080p.BluRay.mkv", "Heat", 1995);
+        Film(@"D:\Filmler\Heat (1995)\Heat\Heat.mkv", "Heat", 1995);
+        Film(@"D:\Filmler\Heat (1995)\Disc 1\title_t00.mkv", "Heat", 1995);
         Film(@"D:\Filmler\Dune (1984)\Dune.mkv", "Dune", 1984);
         Film(@"D:\Filmler\Bilim Kurgu (2020)\Dune.mkv", "Dune", null);
         Film(@"D:\Filmler\Wonder Woman 1984 (2020)\Wonder Woman 1984.mkv", "Wonder Woman 1984", 2020);

@@ -12,6 +12,8 @@ public static class SelfTest
     {
         NameParser.SelfTest();
         MatcherTest();
+        SeasonTest();
+        LinkTest();
         Check(MediaItem.ToneOf("Eşleşti") == "ok" && MediaItem.ToneOf("Hata: zaman aşımı") == "error" && MediaItem.ToneOf("Bulunamadı") == "warn"
               && MediaItem.ToneOf("Taşınıyor…") == "busy" && MediaItem.ToneOf("Bitti, 2 hata var; Durum sütununa bak.") == "error", "durum renkleri");
         // native libmediainfo.dll must load from inside the single exe; Version stays empty if it didn't
@@ -230,7 +232,12 @@ public static class SelfTest
         @"Arrival.2016.1080p\Arrival.2016.1080p.mkv",               // subtitles in a Subs folder go along
         @"Arrival.2016.1080p\Subs\2_English.srt",
         "Leyla ile Mecnun 1.Sezon 3.Bölüm.mp4",                      // Turkish episode name -> Season 01
-        "Kurtlar Vadisi 12. Bölüm.mp4",                              // no season in the name -> season 1, Kontrol et
+        "Kurtlar Vadisi 12. Bölüm.mp4",                              // no season in the name -> worked out from TMDb's counts, Kontrol et
+        "Kurtlar Vadisi 97. Bölüm.mp4",                              // ...so this one is not in season 1
+        "Dark.203.mkv",                                             // reads as a film -> season 2, Kontrol et
+        "Avatar.3D.2009.HSBS.mkv",                                  // the tag is left out when no film is called that
+        @"Breaking Bad\Season 3\Disc 1\S03E01.mkv",                // "Disc 1" and "1080p" are no shows
+        @"Heat (1995)\1080p\film.mkv",
         "Battlestar.Galactica.1978.S01E01.mkv",                     // two shows of the same name
         "Battlestar.Galactica.2003.S01E01.mkv",
         @"Gibi\1. Sezon\Bölüm 3.mp4",                               // a bare number in a season folder is an episode
@@ -301,6 +308,57 @@ public static class SelfTest
         string Key(string file) => new MediaItem { SourcePath = file, Parsed = NameParser.ParseName(file) }.GroupKey;
         Check(Key("Battlestar.Galactica.1978.S01E01") != Key("Battlestar.Galactica.2003.S01E01") && Key("Battlestar.Galactica.2003.S01E01") == Key("Battlestar.Galactica.2003.S02E05"),
               "aynı adlı iki dizi tek eşleşmeye düştü");
+    }
+
+    /// Episodes whose files don't name the season, and what stays picked when a title is fetched again.
+    private static void SeasonTest()
+    {
+        var show = new Meta { Kind = MediaKind.Series, Title = "Kurtlar Vadisi", SeasonEpisodes = new() { [0] = 4, [1] = 55, [2] = 28, [3] = 14, [4] = 0 } };
+        Check(show.Locate(1) == (1, 1) && show.Locate(55) == (1, 55) && show.Locate(56) == (2, 1) && show.Locate(97) == (3, 14), "bölüm sayısından sezon bulunamadı");
+        Check(show.Locate(99) == (3, 16), "TMDb'de henüz olmayan bölüm son sezona gitmedi: " + show.Locate(99));
+        var dark = new Meta { SeasonEpisodes = new() { [1] = 10, [2] = 8, [3] = 8 } };
+        Check(dark.Locate(101) == (1, 1) && dark.Locate(203) == (2, 3) && dark.Locate(26) == (3, 8), "203, 2. sezonun 3. bölümü sayılmadı");
+        Check(new Meta().Locate(5) is null, "bölüm sayısı bilinmeden sezon uyduruldu");
+        Check(show.InSeason(3, 97) == 14 && show.InSeason(3, 5) == 5 && dark.InSeason(2, 203) == 3 && new Meta().InSeason(1, 7) == 7, "altyazı için sezon içi bölüm numarası");
+
+        MediaItem Of(string file, int season) => new() { SourcePath = file, Parsed = NameParser.ParseName(file) with { Season = season }, Meta = show };
+        Check(Of("Kurtlar Vadisi 97. Bölüm", 3).KindText == "Dizi · S03E14" && Of("Kurtlar Vadisi S02E01-E02", 2).KindText == "Dizi · S02E01-E02", "sezon içi bölüm yazısı: " + Of("Kurtlar Vadisi 97. Bölüm", 3).KindText);
+
+        var old = new Meta { Backdrops = ["b1", "b2"], SeasonPosters = new() { [1] = ["s1", "s2"] } };
+        old.Picked[-1] = "b2";
+        old.Picked[1] = "s2";
+        var again = new Meta { Backdrops = ["b1", "b2"], SeasonPosters = new() { [1] = ["s1", "s2"] } };
+        again.KeepPicked(old);
+        Check(again.Art(null).SequenceEqual(["b2", "b1"]) && again.Art(1).SequenceEqual(["s2", "s1"]), "dil değişince seçilen ikon resmi unutuldu");
+
+        // a subtitle for one episode ends halfway through a file with two
+        using var answer = System.Text.Json.JsonDocument.Parse("""
+            {"data":[{"attributes":{"language":"tr","download_count":900,"files":[{"file_id":1}]}},
+                     {"attributes":{"language":"tr","download_count":3,"moviehash_match":true,"files":[{"file_id":2}]}},
+                     {"attributes":{"language":"en","download_count":9,"files":[{"file_id":3}]}}]}
+            """);
+        Check(SubtitleService.Pick(answer.RootElement, ["tr", "en"], exact: true) == (2, "tr") && SubtitleService.Pick(answer.RootElement, ["en"], exact: true) is null
+              && SubtitleService.Pick(answer.RootElement, ["en"]) == (3, "en"), "iki bölümlük dosyaya tek bölümün altyazısı seçildi");
+
+        const long gb = 1L << 30;
+        Check(FileMover.Holds(4 * gb - 1, "FAT32") && !FileMover.Holds(4 * gb, "FAT32") && FileMover.Holds(50 * gb, "NTFS") && FileMover.Holds(50 * gb, "exFAT"), "FAT32'nin 4 GB sınırı");
+    }
+
+    /// What may be pasted into the search box in place of a name.
+    private static void LinkTest()
+    {
+        MetadataService.Link Film(int id) => new(MediaKind.Movie, id, null);
+        foreach (var (text, want) in new (string, MetadataService.Link?)[]
+        {
+            ("https://www.themoviedb.org/movie/27205-inception?language=tr-TR", Film(27205)),
+            ("  themoviedb.org/movie/27205  ", Film(27205)),
+            ("https://www.themoviedb.org/tv/1396-breaking-bad/season/2", new(MediaKind.Series, 1396, null)),
+            ("https://www.imdb.com/title/tt1375666/?ref_=nv_sr_1", new(MediaKind.Movie, null, "tt1375666")),
+            ("https://m.imdb.com/tr/title/tt1375666", new(MediaKind.Movie, null, "tt1375666")),
+            ("tt1375666", new(MediaKind.Movie, null, "tt1375666")),
+            ("Avatar 2009", null), ("tt12", null), ("https://www.themoviedb.org/collection/86311", null), ("https://www.imdb.com/name/nm0634240/", null),
+        })
+            Check(MetadataService.ReadLink(text) == want, $"bağlantı yanlış okundu: {text}");
     }
 
     /// Cross-drive moves without a second drive: force the copy path, then check bytes, progress, cancel and no-overwrite.

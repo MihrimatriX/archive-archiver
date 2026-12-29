@@ -159,17 +159,18 @@ public static class Library
         string[] places = it.Kind == MediaKind.Series ? [it.TargetPath]
             : [it.TargetPath, Organizer.Target(it, library, collections: true), Organizer.Target(it, library)];
         return places.Distinct(StringComparer.OrdinalIgnoreCase)
-            .SelectMany(p => Existing(Path.GetDirectoryName(p)!, it.Parsed))
+            .SelectMany(p => Existing(Path.GetDirectoryName(p)!, it.Parsed, it.Meta))
             .Where(f => !string.Equals(f, it.SourcePath, StringComparison.OrdinalIgnoreCase) && !NameParser.OtherPart(f, it.SourcePath)).ToList();
     }
 
-    /// The films in dir, or its files with one of wanted's episodes.
-    internal static List<string> Existing(string dir, ParsedName wanted)
+    /// The films in dir, or its files with one of wanted's episodes. With meta, "97. Bölüm" is the same as "S03E14".
+    internal static List<string> Existing(string dir, ParsedName wanted, Meta? meta = null)
     {
+        IEnumerable<int> Numbers(ParsedName p) => p.Episodes.Select(e => meta?.InSeason(p.Season!.Value, e) ?? e);
         if (!Directory.Exists(dir) || (wanted.IsEpisode && wanted.Episode is null)) return [];
         return Directory.EnumerateFiles(dir).Where(Organizer.IsVideo)
             .Where(f => !wanted.IsEpisode || NameParser.Parse(f) is var p   // with its folder: "Season 02\4. Bölüm.mp4"
-                        && p.Season == wanted.Season && p.Episodes.Intersect(wanted.Episodes).Any())
+                        && p.Season == wanted.Season && Numbers(p).Intersect(Numbers(wanted)).Any())
             .ToList();
     }
 
